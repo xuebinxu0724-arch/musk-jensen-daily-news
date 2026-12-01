@@ -1,0 +1,213 @@
+"""AI summarization (Gemini / OpenAI-compatible) with graceful RSS fallback."""
+
+from __future__ import annotations
+
+import json
+import logging
+import urllib.error
+import urllib.request
+from datetime import datetime
+
+from .config import AppConfig
+from .fetcher import NewsItem
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
+
+
+def build_news_prompt(
+    news_by_category: dict[str, list[NewsItem]],
+    config: AppConfig,
+    report_date: str,
+) -> str:
+    sections: list[str] = []
+    for cat in config.categories:
+        items = news_by_category.get(cat.id, [])
+        lines = [f"### {cat.name}（{cat.description}）"]
+        if not items:
+            lines.append("- 今日暂无抓取到相关新闻。")
+        else:
+            for idx, item in enumerate(items, start=1):
+                pub = item.published_local_str(config.tz)
+                lines.append(
+                    f"{idx}. [{item.tag}] {item.title}\n"
+                    f"   - 来源: {item.source} | 时间: {pub}\n"
+                    f"   - 链接: {item.link}"
+                )
+        sections.append("\n".join(lines))
+
+    raw_feed_text = "\n\n".join(sections)
+
+    return f"""你是一位资深科技与资本市场资讯编辑。请根据以下在 {report_date}（北京时间）抓取到的最新 RSS 新闻列表，为我撰写一份简洁、高信息密度的**中文每日动态简报**。
+
+要求：
+1. **严格基于提供的新闻素材**，不要编造未出现的事实或数据；若某条新闻是英文标题，请自然准确地翻译并提炼核心动态。
+2. 合并高度重复的同一事件报道，优先保留最具信息量的进展（产品发布、财报/股价异动、算力与芯片进展、航天发射、AI 模型、监管与合作等）。
+3. 每条重点动态都必须保留原始 Markdown 超链接 `[来源](链接)`，方便点击查看原文。
+4. 使用以下 Markdown 结构输出（不要包裹在 ```markdown 代码块里）：
+
+## 今日核心要点
+用 3~5 条简短要点概括今天最值得关注的事件（每条 1~2 句话）。
+
+## 一、马斯克及旗下公司动态
+按公司/主题分组（如 Tesla、SpaceX / Starlink、xAI / Grok、X / Neuralink / 马斯克本人，仅列出今天有新闻的分组），每条用精炼中文概括事件核心并附上原文链接。
+
+## 二、黄仁勋及英伟达动态
+概括黄仁勋个人发言/动向及 NVIDIA 在 AI 芯片（Blackwell/Rubin 等）、合作生态、财报/市场方面的最新进展，并附上原文链接。
+
+## 三、关联观察
+用 2~3 句话简评今日动态对 AI 算力、自动驾驶或科技行业格局的潜在影响（如果今日无明显关联，可简短总结今日整体信号）。
+
+以下是今日原始新闻素材：
+
+{raw_feed_text}
+"""
+
+
+def _post_json(
+    url: str,
+    payload: dict,
+    headers: dict[str, str],
+    timeout: int = 60,
+) -> dict:
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def call_gemini(prompt: str, api_key: str, model: str) -> str:
+    url = (
+        f"https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{model}:generateContent?key={api_key}"
+    )
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.3,
+        },
+    }
+    resp = _post_json(url, payload, headers={"Content-Type": "application/json"})
+    candidates = resp.get("candidates") or []
+    if not candidates:
+        raise RuntimeError(f"Gemini returned no candidates: {resp}")
+    parts = candidates[0].get("content", {}).get("parts", [])
+    text = "".join(p.get("text", "") for p in parts).strip()
+    if not text:
+        raise RuntimeError(f"Gemini returned empty text: {resp}")
+    return text
+
+
+def call_openai(prompt: str, api_key: str, base_url: str, model: str) -> str:
+    url = f"{base_url}/chat/completions"
+    payload = {
+        "model": model,
+        "temperature": 0.3,
+        "messages": [
+            {
+                "role": "system",
+                "content": "你是一位专业的科技与商业资讯编辑，擅长撰写简洁准确的中文每日新闻简报。",
+            },
+            {"role": "user", "content": prompt},
+        ],
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key}",
+    }
+    resp = _post_json(url, payload, headers=headers)
+    choices = resp.get("choices") or []
+    if not choices:
+        raise RuntimeError(f"OpenAI returned no choices: {resp}")
+    text = (choices[0].get("message", {}).get("content") or "").strip()
+    if not text:
+        raise RuntimeError(f"OpenAI returned empty content: {resp}")
+    return text
+
+
+def build_fallback_summary(
+    news_by_category: dict[str, list[NewsItem]],
+    config: AppConfig,
+    reason: str,
+) -> str:
+    lines = [
+        f"> **说明**：当前未启用 AI 摘要（{reason}），以下为自动抓取并去重后的原始新闻速览。"
+        "在 GitHub Repository Secrets 中配置 `GEMINI_API_KEY` 或 `OPENAI_API_KEY` 后即可自动生成中文 AI 摘要。",
+        "",
+    ]
+    for cat in config.categories:
+        items = news_by_category.get(cat.id, [])
+        lines.append(f"## {cat.name}")
+        lines.append("")
+        if not items:
+            lines.append("- 今日暂无抓取到相关新闻。")
+        else:
+            for item in items:
+                pub = item.published_local_str(config.tz)
+                lines.append(
+                    f"- **[{item.tag}]** [{item.title}]({item.link}) — *{item.source}*（{pub}）"
+                )
+        lines.append("")
+    return "\n".join(lines).strip()
+
+
+def resolve_ai_provider(config: AppConfig) -> tuple[str, str]:
+    """Return (provider, model). Provider is 'gemini', 'openai', or 'none'."""
+    explicit = config.ai_provider
+    if explicit == "gemini" and config.gemini_api_key:
+        return "gemini", config.ai_model or DEFAULT_GEMINI_MODEL
+    if explicit == "openai" and config.openai_api_key:
+        return "openai", config.ai_model or DEFAULT_OPENAI_MODEL
+
+    if config.gemini_api_key:
+        return "gemini", config.ai_model or DEFAULT_GEMINI_MODEL
+    if config.openai_api_key:
+        return "openai", config.ai_model or DEFAULT_OPENAI_MODEL
+    return "none", ""
+
+
+def summarize_news(
+    news_by_category: dict[str, list[NewsItem]],
+    config: AppConfig,
+    report_date: str | None = None,
+) -> tuple[str, str]:
+    """Return (summary_markdown, ai_engine_label)."""
+    total_items = sum(len(v) for v in news_by_category.values())
+    if total_items == 0:
+        return (
+            "今日未能从 RSS 源抓取到新资讯，请检查网络状态或稍后手动重新触发工作流。",
+            "None (No items)",
+        )
+
+    date_str = report_date or datetime.now(config.tz).strftime("%Y-%m-%d")
+    provider, model = resolve_ai_provider(config)
+
+    if provider == "none":
+        logger.info("No AI API key configured; using fallback RSS digest.")
+        return build_fallback_summary(news_by_category, config, "未检测到 API Key"), "Fallback (RSS)"
+
+    prompt = build_news_prompt(news_by_category, config, date_str)
+    try:
+        if provider == "gemini":
+            logger.info("Generating summary via Gemini (%s)...", model)
+            text = call_gemini(prompt, config.gemini_api_key, model)
+            return text, f"Gemini ({model})"
+        if provider == "openai":
+            logger.info("Generating summary via OpenAI-compatible API (%s)...", model)
+            text = call_openai(
+                prompt,
+                config.openai_api_key,
+                config.openai_base_url,
+                model,
+            )
+            return text, f"OpenAI ({model})"
+    except (urllib.error.URLError, RuntimeError, KeyError, ValueError) as exc:
+        logger.error("AI summarization failed (%s/%s): %s", provider, model, exc)
+        return (
+            build_fallback_summary(news_by_category, config, f"AI 调用失败: {exc}"),
+            f"Fallback (AI error: {provider})",
+        )
+
+    return build_fallback_summary(news_by_category, config, "未识别的 AI 提供商"), "Fallback (RSS)"
