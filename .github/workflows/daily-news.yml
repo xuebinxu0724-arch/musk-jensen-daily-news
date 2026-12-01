@@ -15,8 +15,13 @@ on:
         required: false
         type: boolean
         default: false
+      skip_video:
+        description: '本次运行跳过生成竖屏短视频'
+        required: false
+        type: boolean
+        default: false
       skip_gdrive:
-        description: '本次运行跳过上传 Google Drive'
+        description: '本次运行跳过上传 Google Drive Webhook'
         required: false
         type: boolean
         default: false
@@ -40,24 +45,32 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Run daily news pipeline
+      - name: Resolve report date
+        id: meta
+        env:
+          INPUT_DATE: ${{ inputs.date }}
+        run: |
+          REPORT_DATE="${INPUT_DATE:-$(TZ=Asia/Shanghai date +%Y-%m-%d)}"
+          echo "report_date=${REPORT_DATE}" >> "$GITHUB_OUTPUT"
+          echo "video_file=/tmp/video_out/${REPORT_DATE}-daily-briefing.mp4" >> "$GITHUB_OUTPUT"
+          echo "video_url=https://github.com/${GITHUB_REPOSITORY}/releases/download/daily-videos/${REPORT_DATE}-daily-briefing.mp4" >> "$GITHUB_OUTPUT"
+
+      - name: Install video, TTS, and Studio SoundFont dependencies
+        if: ${{ inputs.skip_video != true }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fluidsynth fluid-soundfont-gm fonts-noto-cjk
+          python -m pip install --quiet pillow edge-tts
+
+      - name: Fetch news, summarize with AI, and render vertical video
         id: run_pipeline
         continue-on-error: true
         env:
-          # AI 摘要配置（Gemini / OpenAI 二选一，均不填时自动降级为原始 RSS 速览）
           AI_PROVIDER: ${{ secrets.AI_PROVIDER }}
           AI_MODEL: ${{ secrets.AI_MODEL }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
-          # 邮件 SMTP 配置
-          SMTP_HOST: ${{ secrets.SMTP_HOST }}
-          SMTP_PORT: ${{ secrets.SMTP_PORT }}
-          SMTP_USER: ${{ secrets.SMTP_USER }}
-          SMTP_PASS: ${{ secrets.SMTP_PASS }}
-          EMAIL_TO: ${{ secrets.EMAIL_TO }}
-          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
-          # Google Drive 配置（反重力测试 目录）
           GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID }}
           GDRIVE_WEBHOOK_URL: ${{ secrets.GDRIVE_WEBHOOK_URL }}
           GDRIVE_WEBHOOK_SECRET: ${{ secrets.GDRIVE_WEBHOOK_SECRET }}
@@ -65,27 +78,44 @@ jobs:
           GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
           GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
           GDRIVE_UPLOAD_AS_DOC: ${{ secrets.GDRIVE_UPLOAD_AS_DOC }}
-          # 手动触发参数
-          INPUT_DATE: ${{ inputs.date }}
-          INPUT_SKIP_EMAIL: ${{ inputs.skip_email }}
+          TTS_VOICE: ${{ secrets.TTS_VOICE }}
+          TTS_RATE: ${{ secrets.TTS_RATE }}
+          REPORT_DATE: ${{ steps.meta.outputs.report_date }}
+          VIDEO_FILE: ${{ steps.meta.outputs.video_file }}
+          VIDEO_URL: ${{ steps.meta.outputs.video_url }}
+          INPUT_SKIP_VIDEO: ${{ inputs.skip_video }}
           INPUT_SKIP_GDRIVE: ${{ inputs.skip_gdrive }}
         run: |
-          ARGS=()
-          if [ -n "$INPUT_DATE" ]; then
-            ARGS+=(--date "$INPUT_DATE")
-          fi
-          if [ "$INPUT_SKIP_EMAIL" = "true" ]; then
-            ARGS+=(--skip-email)
-          fi
+          ARGS=(--date "$REPORT_DATE" --skip-email)
           if [ "$INPUT_SKIP_GDRIVE" = "true" ]; then
             ARGS+=(--skip-gdrive)
           fi
+          if [ "$INPUT_SKIP_VIDEO" != "true" ]; then
+            ARGS+=(--video-out "$VIDEO_FILE" --video-url "$VIDEO_URL")
+          fi
           python -m src.main "${ARGS[@]}"
+
+      - name: Publish daily vertical video to GitHub Release
+        if: ${{ !cancelled() && inputs.skip_video != true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VIDEO_FILE: ${{ steps.meta.outputs.video_file }}
+        run: |
+          if [ ! -f "$VIDEO_FILE" ]; then
+            echo "Video file not generated; skipping Release upload."
+            exit 0
+          fi
+          if ! gh release view daily-videos >/dev/null 2>&1; then
+            gh release create daily-videos \
+              --title "每日竖屏新闻短视频归档" \
+              --notes "自动存放每日生成的 9:16 配音+同步字幕竖屏科技简报 MP4，供邮件直链观看及 Google Apps Script 自动同步至 Google Drive。"
+          fi
+          gh release upload daily-videos "$VIDEO_FILE" --clobber
 
       - name: Commit and push Markdown report
         if: ${{ !cancelled() }}
         env:
-          INPUT_DATE: ${{ inputs.date }}
+          REPORT_DATE: ${{ steps.meta.outputs.report_date }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -93,10 +123,27 @@ jobs:
           if git diff --cached --quiet; then
             echo "No report changes to commit."
           else
-            REPORT_DATE="${INPUT_DATE:-$(TZ=Asia/Shanghai date +%Y-%m-%d)}"
             git commit -m "chore(report): add daily news report for ${REPORT_DATE}"
             git pull --rebase origin main
             git push
+          fi
+
+      - name: Send daily report email (with live video link)
+        if: ${{ !cancelled() && inputs.skip_email != true }}
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          REPORT_DATE: ${{ steps.meta.outputs.report_date }}
+        run: |
+          REPORT_PATH="reports/${REPORT_DATE}.md"
+          if [ -f "$REPORT_PATH" ]; then
+            python -m src.main --send-email-only "$REPORT_PATH" --date "$REPORT_DATE"
+          else
+            echo "Report file $REPORT_PATH missing; skipping email."
           fi
 
       - name: Fail job if pipeline reported an error

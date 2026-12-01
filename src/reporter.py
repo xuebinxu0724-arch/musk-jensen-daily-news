@@ -20,6 +20,7 @@ def render_report_markdown(
     ai_engine: str,
     news_by_category: dict[str, list[NewsItem]],
     config: AppConfig,
+    video_url: str = "",
 ) -> str:
     total = sum(len(items) for items in news_by_category.values())
     ts_str = generated_at.astimezone(config.tz).strftime("%Y-%m-%d %H:%M UTC+8")
@@ -30,11 +31,18 @@ def render_report_markdown(
         f"- **生成时间**：{ts_str}",
         f"- **抓取条数**：共 {total} 条（已去重）",
         f"- **摘要引擎**：{ai_engine}",
-        "",
-        "---",
-        "",
-        summary_md.strip(),
     ]
+    if video_url:
+        lines.append(f"- **竖屏配音短视频**：[点击观看 / 下载今日 MP4（9:16 配音+字幕）]({video_url})")
+
+    lines.extend(
+        [
+            "",
+            "---",
+            "",
+            summary_md.strip(),
+        ]
+    )
 
     if not ai_engine.startswith("Fallback"):
         lines.extend(

@@ -1,12 +1,11 @@
 # 马斯克 & 黄仁勋 每日动态追踪（GitHub Actions）
 
-每天 **北京时间 09:00（UTC 01:00）** 自动通过 GitHub Actions 抓取 **埃隆·马斯克（Elon Musk）** 与 **黄仁勋（Jensen Huang）** 及其关联公司（Tesla、SpaceX/Starlink、xAI/Grok、X、Neuralink、NVIDIA）的最新中英文新闻 RSS，调用 AI 生成结构化中文简报，并自动完成三路输出：
+每天 **北京时间 09:00（UTC 01:00）** 自动通过 GitHub Actions 抓取 **埃隆·马斯克（Elon Musk）** 与 **黄仁勋（Jensen Huang）** 及其关联公司（Tesla、SpaceX/Starlink、xAI/Grok、X、Neuralink、NVIDIA）的最新中英文新闻 RSS，调用 AI 生成结构化中文简报与 **9:16 竖屏配音短视频**，并自动完成多路输出：
 
-1. **归档到本仓库**：自动保存为 `reports/YYYY-MM-DD.md`，并更新下方「最新日报」索引。
-2. **邮件推送**：通过 SMTP 发送排版精美的 HTML + Markdown 邮件。
-3. **同步到 Google Drive**：自动复制一份到 Google Drive 指定目录（如 `反重力测试`）。
-
-> 本项目仅依赖 Python 3.12 标准库，无需安装第三方包，执行稳定、冷启动快。
+1. **归档到本仓库**：自动保存文字日报为 `reports/YYYY-MM-DD.md`，并更新下方「最新日报」索引。
+2. **生成 9:16 竖屏配音短视频**：自动生成含微软神经网络中文主播语音（`zh-CN-YunxiNeural`）、毫秒同步字幕、Studio 真实电钢/钢琴伴奏（自动闪避人声）的 `1080×1920` 高清 MP4，并发布至仓库 [daily-videos Release](https://github.com/xuebinxu0724-arch/musk-jensen-daily-news/releases/tag/daily-videos)（不膨胀 Git 体积）。
+3. **邮件推送**：通过 SMTP 发送 HTML + Markdown 邮件（内含当日短视频直链）。
+4. **同步到 Google Drive**：配合 [`docs/google_apps_script_pull.gs`](docs/google_apps_script_pull.gs) 定时拉取当日文字简报与 MP4 视频至 Google Drive。
 
 ---
 

@@ -321,6 +321,90 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(ok2)
         self.assertEqual(mock_open2.call_count, 3)
 
+    def test_storyboard_and_video_helpers(self) -> None:
+        from src.storyboard import build_fallback_storyboard, generate_storyboard
+        from src.video_generator import (
+            compose_studio_bgm_midi,
+            format_ass_time,
+            write_ass_subtitles,
+        )
+
+        cfg = _make_config()
+        sb = build_fallback_storyboard("2026-12-01", {"musk": [], "jensen": []})
+        self.assertEqual(len(sb.stories), 3)
+        self.assertEqual(sb.date_dot, "2026.12.01")
+
+        # AI JSON storyboard parsing mocked
+        fake_json = json.dumps(
+            {
+                "cover_tags": ["01 算力上星", "02 帝国整合", "03 国会听证"],
+                "cover_narration": ["12月1日科技简报", "30秒速览最新动态"],
+                "stories": [
+                    {
+                        "badge": "01 · 算力上星",
+                        "title_lines": ["英伟达携手SpaceX", "发布太空超算"],
+                        "body": "双方联合发布太空级AI超算系统。",
+                        "metrics": [["项目", "Kyber"], ["芯片", "Rubin"]],
+                        "footer": "来源：NVIDIA",
+                        "theme": "orbital",
+                        "narration_lines": ["第一条，算力上星", "英伟达携手SpaceX"],
+                    },
+                    {
+                        "badge": "02 · 马斯克",
+                        "title_lines": ["商业帝国整合", "机器人扩产"],
+                        "body": "特斯拉加码人形机器人量产。",
+                        "metrics": [["焦点", "Tesla"], ["动作", "机床收购"]],
+                        "footer": "来源：WSJ",
+                        "theme": "robotics",
+                        "narration_lines": ["第二条，马斯克动态"],
+                    },
+                    {
+                        "badge": "03 · 黄仁勋",
+                        "title_lines": ["国会闭门听证", "生态再扩张"],
+                        "body": "黄仁勋出席国会闭门听证会。",
+                        "metrics": [["华盛顿", "闭门作证"], ["合作", "Cerebras"]],
+                        "footer": "来源：Bloomberg",
+                        "theme": "datacenter",
+                        "narration_lines": ["第三条，黄仁勋动态"],
+                    },
+                ],
+                "outro_headline": "算力上星 × 监管",
+                "outro_quote": "两大巨头正重塑全球AI算力格局。",
+                "outro_narration": ["每天上午九点，简报自动送达"],
+            },
+            ensure_ascii=False,
+        )
+        cfg_gemini = _make_config(gemini_api_key="fake-key")
+        with patch(
+            "src.storyboard.call_gemini_with_fallback",
+            return_value=(fake_json, "gemini-flash-lite-latest"),
+        ):
+            sb_ai = generate_storyboard("2026-12-01", "## 简报", {"musk": [], "jensen": []}, cfg_gemini)
+        self.assertEqual(sb_ai.stories[0].badge, "01 · 算力上星")
+        self.assertEqual(sb_ai.stories[1].theme, "robotics")
+
+        # Video URL included in Markdown report
+        now = datetime(2026, 12, 1, 1, 0, tzinfo=timezone.utc)
+        md_vid = render_report_markdown(
+            report_date="2026-12-01",
+            generated_at=now,
+            summary_md="## 要点",
+            ai_engine="Gemini",
+            news_by_category={"musk": [], "jensen": []},
+            config=cfg,
+            video_url="https://example.com/2026-12-01.mp4",
+        )
+        self.assertIn("https://example.com/2026-12-01.mp4", md_vid)
+
+        # MIDI composer and ASS subtitles
+        self.assertEqual(format_ass_time(65.43), "0:01:05.43")
+        with tempfile.TemporaryDirectory() as tmp:
+            midi = compose_studio_bgm_midi(Path(tmp) / "bgm.mid", duration_sec=10.0)
+            self.assertTrue(midi.read_bytes().startswith(b"MThd"))
+            ass = Path(tmp) / "sub.ass"
+            write_ass_subtitles([(0.5, 2.5, "12月1日科技简报")], ass)
+            self.assertIn("12月1日科技简报", ass.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()
