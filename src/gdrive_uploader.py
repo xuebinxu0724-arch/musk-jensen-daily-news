@@ -36,18 +36,30 @@ def _upload_via_webhook(
     req = urllib.request.Request(
         config.gdrive_webhook_url,
         data=data,
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "MuskJensenDailyNewsBot/1.0",
+        },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=45) as resp:
-        raw = resp.read().decode("utf-8", errors="replace").strip()
-        try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
-            parsed = {"raw": raw}
-        if isinstance(parsed, dict) and parsed.get("ok") is False:
-            raise RuntimeError(f"Google Apps Script webhook error: {parsed.get('error', parsed)}")
-        return parsed
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            raw = resp.read().decode("utf-8", errors="replace").strip()
+    except urllib.error.HTTPError as exc:
+        hint = ""
+        if exc.code == 403:
+            hint = (
+                " (Check that Apps Script Web App 'Who has access' is set to 'Anyone' "
+                "and GDRIVE_WEBHOOK_URL ends with '/exec')"
+            )
+        raise RuntimeError(f"HTTP {exc.code} {exc.reason}{hint}") from exc
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        parsed = {"raw": raw}
+    if isinstance(parsed, dict) and parsed.get("ok") is False:
+        raise RuntimeError(f"Google Apps Script webhook error: {parsed.get('error', parsed)}")
+    return parsed
 
 
 def _get_oauth_access_token(config: AppConfig) -> str:

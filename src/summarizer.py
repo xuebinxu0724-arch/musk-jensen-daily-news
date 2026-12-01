@@ -14,7 +14,7 @@ from .fetcher import NewsItem
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+DEFAULT_GEMINI_MODEL = "gemini-flash-lite-latest"
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 
 
@@ -168,7 +168,7 @@ def list_available_gemini_flash_models(api_key: str, exclude: str = "") -> list[
         logger.warning("Could not list Gemini models for fallback: %s", exc)
         return []
 
-    skip_tokens = ("image", "tts", "audio", "embedding", "robotics", "computer-use", "live")
+    skip_tokens = ("image", "tts", "audio", "embedding", "robotics", "computer-use", "live", "omni")
     candidates: list[str] = []
     for entry in data.get("models") or []:
         methods = entry.get("supportedGenerationMethods") or []
