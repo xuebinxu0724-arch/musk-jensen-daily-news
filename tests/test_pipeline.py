@@ -292,10 +292,12 @@ class PipelineTests(unittest.TestCase):
         )
         cm = MagicMock()
         cm.__enter__.return_value = io.BytesIO(b'{"ok": true, "fileId": "abc"}')
-        with patch("urllib.request.urlopen", return_value=cm) as mock_open:
+        fake_opener = MagicMock()
+        fake_opener.open.return_value = cm
+        with patch("urllib.request.build_opener", return_value=fake_opener):
             ok = upload_report_to_gdrive("2026-12-01.md", "# content", cfg_wh)
         self.assertTrue(ok)
-        mock_open.assert_called_once()
+        fake_opener.open.assert_called_once()
 
         # OAuth2 mode
         cfg_oauth = _make_config(
