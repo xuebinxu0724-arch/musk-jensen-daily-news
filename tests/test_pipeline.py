@@ -114,8 +114,11 @@ def _make_config(**overrides) -> AppConfig:
 
 class PipelineTests(unittest.TestCase):
     def test_load_default_sources_config(self) -> None:
-        cfg = load_config()
+        with patch.dict("os.environ", {"OPENAI_BASE_URL": "", "SMTP_PORT": ""}, clear=False):
+            cfg = load_config()
         self.assertEqual(cfg.timezone_offset_hours, 8)
+        self.assertEqual(cfg.openai_base_url, "https://api.openai.com/v1")
+        self.assertEqual(cfg.smtp_port, 465)
         self.assertEqual([c.id for c in cfg.categories], ["musk", "jensen"])
         self.assertGreaterEqual(len(cfg.categories[0].feeds), 4)
         self.assertGreaterEqual(len(cfg.categories[1].feeds), 3)
@@ -216,6 +219,17 @@ class PipelineTests(unittest.TestCase):
         )
         self.assertIn("马斯克 & 黄仁勋 每日动态简报（2026-12-01）", md)
         self.assertIn("2026-12-01 09:00 UTC+8", md)
+        self.assertIn("## 附录：当日抓取原始资讯列表", md)
+
+        md_fallback = render_report_markdown(
+            report_date="2026-12-01",
+            generated_at=now,
+            summary_md="## 马斯克及旗下公司\n- 条目",
+            ai_engine="Fallback (RSS)",
+            news_by_category={"musk": [], "jensen": []},
+            config=cfg,
+        )
+        self.assertNotIn("## 附录：当日抓取原始资讯列表", md_fallback)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
