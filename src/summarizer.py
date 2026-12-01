@@ -125,7 +125,12 @@ def _post_json(
     raise last_err
 
 
-def call_gemini(prompt: str, api_key: str, model: str) -> str:
+def call_gemini(
+    prompt: str,
+    api_key: str,
+    model: str,
+    retries: int = 2,
+) -> str:
     url = (
         f"https://generativelanguage.googleapis.com/v1beta/models/"
         f"{model}:generateContent?key={api_key}"
@@ -136,7 +141,12 @@ def call_gemini(prompt: str, api_key: str, model: str) -> str:
             "temperature": 0.3,
         },
     }
-    resp = _post_json(url, payload, headers={"Content-Type": "application/json"})
+    resp = _post_json(
+        url,
+        payload,
+        headers={"Content-Type": "application/json"},
+        retries=retries,
+    )
     candidates = resp.get("candidates") or []
     if not candidates:
         raise RuntimeError(f"Gemini returned no candidates: {resp}")
@@ -145,6 +155,69 @@ def call_gemini(prompt: str, api_key: str, model: str) -> str:
     if not text:
         raise RuntimeError(f"Gemini returned empty text: {resp}")
     return text
+
+
+def list_available_gemini_flash_models(api_key: str, exclude: str = "") -> list[str]:
+    """Query Gemini /v1beta/models to discover available generateContent flash models."""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
+    req = urllib.request.Request(url, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not list Gemini models for fallback: %s", exc)
+        return []
+
+    skip_tokens = ("image", "tts", "audio", "embedding", "robotics", "computer-use", "live")
+    candidates: list[str] = []
+    for entry in data.get("models") or []:
+        methods = entry.get("supportedGenerationMethods") or []
+        if "generateContent" not in methods:
+            continue
+        raw_name = entry.get("name", "")
+        name = raw_name.removeprefix("models/")
+        lower = name.lower()
+        if not name or name == exclude:
+            continue
+        if "gemini" not in lower or "flash" not in lower:
+            continue
+        if any(tok in lower for tok in skip_tokens):
+            continue
+        candidates.append(name)
+
+    # Prefer newest version names first (e.g., gemini-3.8-flash-lite before older models)
+    candidates.sort(reverse=True)
+    return candidates
+
+
+def call_gemini_with_fallback(
+    prompt: str,
+    api_key: str,
+    primary_model: str,
+    allow_fallback: bool = True,
+) -> tuple[str, str]:
+    """Try primary Gemini model, then auto-discovered flash models on 404/503."""
+    try:
+        return call_gemini(prompt, api_key, primary_model, retries=2), primary_model
+    except Exception as primary_err:  # noqa: BLE001
+        if not allow_fallback:
+            raise
+        logger.warning(
+            "Primary Gemini model %s failed (%s); discovering fallback models...",
+            primary_model,
+            primary_err,
+        )
+        fallbacks = list_available_gemini_flash_models(api_key, exclude=primary_model)
+        logger.info("Discovered Gemini fallback candidates: %s", fallbacks[:5])
+        last_err: Exception = primary_err
+        for model in fallbacks[:4]:
+            try:
+                logger.info("Retrying summary via Gemini fallback model (%s)...", model)
+                return call_gemini(prompt, api_key, model, retries=1), model
+            except Exception as err:  # noqa: BLE001
+                logger.warning("Gemini fallback model %s failed: %s", model, err)
+                last_err = err
+        raise last_err
 
 
 def call_openai(prompt: str, api_key: str, base_url: str, model: str) -> str:
@@ -239,8 +312,13 @@ def summarize_news(
     try:
         if provider == "gemini":
             logger.info("Generating summary via Gemini (%s)...", model)
-            text = call_gemini(prompt, config.gemini_api_key, model)
-            return text, f"Gemini ({model})"
+            text, used_model = call_gemini_with_fallback(
+                prompt,
+                config.gemini_api_key,
+                primary_model=model,
+                allow_fallback=not bool(config.ai_model),
+            )
+            return text, f"Gemini ({used_model})"
         if provider == "openai":
             logger.info("Generating summary via OpenAI-compatible API (%s)...", model)
             text = call_openai(
