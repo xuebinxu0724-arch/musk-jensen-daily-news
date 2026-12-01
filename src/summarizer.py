@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime
@@ -66,24 +67,62 @@ def build_news_prompt(
 """
 
 
+_RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504}
+
+
 def _post_json(
     url: str,
     payload: dict,
     headers: dict[str, str],
     timeout: int = 60,
+    retries: int = 3,
+    backoff_seconds: float = 3.0,
 ) -> dict:
     data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        body = ""
+    last_err: Exception | None = None
+
+    for attempt in range(retries + 1):
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
         try:
-            body = exc.read().decode("utf-8", errors="replace")[:400]
-        except Exception:  # noqa: BLE001
-            pass
-        raise RuntimeError(f"HTTP {exc.code} {exc.reason}: {body}") from exc
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            body = ""
+            try:
+                body = exc.read().decode("utf-8", errors="replace")[:400]
+            except Exception:  # noqa: BLE001
+                pass
+            err = RuntimeError(f"HTTP {exc.code} {exc.reason}: {body}")
+            if exc.code in _RETRYABLE_HTTP_CODES and attempt < retries:
+                delay = backoff_seconds * (2**attempt)
+                logger.warning(
+                    "Transient AI API error (HTTP %d); retrying in %.1fs (%d/%d)...",
+                    exc.code,
+                    delay,
+                    attempt + 1,
+                    retries,
+                )
+                time.sleep(delay)
+                last_err = err
+                continue
+            raise err from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            if attempt < retries:
+                delay = backoff_seconds * (2**attempt)
+                logger.warning(
+                    "Transient AI network error (%s); retrying in %.1fs (%d/%d)...",
+                    exc,
+                    delay,
+                    attempt + 1,
+                    retries,
+                )
+                time.sleep(delay)
+                last_err = exc
+                continue
+            raise
+
+    assert last_err is not None
+    raise last_err
 
 
 def call_gemini(prompt: str, api_key: str, model: str) -> str:
