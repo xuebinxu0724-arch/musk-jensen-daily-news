@@ -28,7 +28,7 @@
 
 | Secret 名称 | 必填 | 说明 |
 | --- | --- | --- |
-| `GEMINI_API_KEY` | 推荐 | Google AI Studio 申请的 Gemini API Key（默认模型 `gemini-2.5-flash`） |
+| `GEMINI_API_KEY` | 推荐 | Google AI Studio 申请的 Gemini API Key（默认模型 `gemini-3.8-flash`） |
 | `OPENAI_API_KEY` | 可选 | OpenAI 或兼容 OpenAI 格式的 API Key（默认模型 `gpt-4o-mini`） |
 | `OPENAI_BASE_URL` | 可选 | 兼容接口地址，例如 DeepSeek / OpenRouter（默认 `https://api.openai.com/v1`） |
 | `AI_PROVIDER` | 可选 | 手动指定 `gemini` 或 `openai`（默认自动检测，优先 Gemini） |
