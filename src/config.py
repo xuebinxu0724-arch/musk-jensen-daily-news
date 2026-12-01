@@ -67,7 +67,8 @@ class AppConfig:
 
 
 def _env(name: str, default: str = "") -> str:
-    return os.environ.get(name, default).strip()
+    value = os.environ.get(name, "").strip()
+    return value if value else default
 
 
 def _parse_bool(value: str, default: bool = False) -> bool:

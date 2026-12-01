@@ -7,11 +7,10 @@
  * 2. 点击左侧「项目设置 (齿轮图标)」->「脚本属性」-> 添加属性：
  *    - WEBHOOK_SECRET: 自定义一串随机密钥（需与 GitHub Secret GDRIVE_WEBHOOK_SECRET 一致）
  *    - DEFAULT_FOLDER_ID: 可选，默认目标文件夹 ID
- * 3. 如需以 Google Doc 格式保存（asGoogleDoc: true），请在左侧「服务 (+)」中添加「Drive API」。
- * 4. 点击右上角「部署」->「新建部署」-> 类型选择「Web 应用」：
+ * 3. 点击右上角「部署」->「新建部署」-> 类型选择「Web 应用」：
  *    - 执行身份：我（Me）
  *    - 谁可以访问：任何人（Anyone）—— 实际写权限受 WEBHOOK_SECRET 校验保护
- * 5. 复制生成的 Web 应用 URL，保存到 GitHub Repository Secret：GDRIVE_WEBHOOK_URL。
+ * 4. 复制生成的 Web 应用 URL，保存到 GitHub Repository Secret：GDRIVE_WEBHOOK_URL。
  */
 
 function doPost(e) {

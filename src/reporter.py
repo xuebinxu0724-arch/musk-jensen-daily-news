@@ -34,26 +34,32 @@ def render_report_markdown(
         "---",
         "",
         summary_md.strip(),
-        "",
-        "---",
-        "",
-        "## 附录：当日抓取原始资讯列表",
-        "",
     ]
 
-    for cat in config.categories:
-        items = news_by_category.get(cat.id, [])
-        lines.append(f"### {cat.name}（{len(items)} 条）")
-        lines.append("")
-        if not items:
-            lines.append("- 暂无相关资讯")
-        else:
-            for item in items:
-                pub = item.published_local_str(config.tz)
-                lines.append(
-                    f"- `[{item.tag}]` [{item.title}]({item.link}) — {item.source}（{pub}）"
-                )
-        lines.append("")
+    if not ai_engine.startswith("Fallback"):
+        lines.extend(
+            [
+                "",
+                "---",
+                "",
+                "## 附录：当日抓取原始资讯列表",
+                "",
+            ]
+        )
+
+        for cat in config.categories:
+            items = news_by_category.get(cat.id, [])
+            lines.append(f"### {cat.name}（{len(items)} 条）")
+            lines.append("")
+            if not items:
+                lines.append("- 暂无相关资讯")
+            else:
+                for item in items:
+                    pub = item.published_local_str(config.tz)
+                    lines.append(
+                        f"- `[{item.tag}]` [{item.title}]({item.link}) — {item.source}（{pub}）"
+                    )
+            lines.append("")
 
     return "\n".join(lines).strip() + "\n"
 
