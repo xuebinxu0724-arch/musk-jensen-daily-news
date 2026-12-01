@@ -20,11 +20,30 @@ from .config import AppConfig
 logger = logging.getLogger(__name__)
 
 
+def _strip_html_for_log(raw: str) -> str:
+    import re
+
+    no_style = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw, flags=re.IGNORECASE | re.DOTALL)
+    no_tags = re.sub(r"<[^>]+>", " ", no_style)
+    return " ".join(no_tags.split())[:300]
+
+
 def _upload_via_webhook(
     filename: str,
     content: str,
     config: AppConfig,
 ) -> dict:
+    url = config.gdrive_webhook_url
+    is_apps_script = url.startswith("https://script.google.com/macros/s/")
+    ends_exec = url.endswith("/exec")
+    ends_dev = url.endswith("/dev")
+    logger.info(
+        "Webhook URL format check: apps_script_prefix=%s, ends_with_exec=%s, ends_with_dev=%s",
+        is_apps_script,
+        ends_exec,
+        ends_dev,
+    )
+
     payload = {
         "filename": filename,
         "content": content,
@@ -34,7 +53,7 @@ def _upload_via_webhook(
     }
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
-        config.gdrive_webhook_url,
+        url,
         data=data,
         headers={
             "Content-Type": "application/json",
@@ -42,17 +61,23 @@ def _upload_via_webhook(
         },
         method="POST",
     )
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
     try:
-        with urllib.request.urlopen(req, timeout=45) as resp:
+        with opener.open(req, timeout=45) as resp:
             raw = resp.read().decode("utf-8", errors="replace").strip()
     except urllib.error.HTTPError as exc:
+        body_snippet = ""
+        try:
+            body_snippet = _strip_html_for_log(exc.read().decode("utf-8", errors="replace"))
+        except Exception:  # noqa: BLE001
+            pass
         hint = ""
         if exc.code == 403:
             hint = (
                 " (Check that Apps Script Web App 'Who has access' is set to 'Anyone' "
                 "and GDRIVE_WEBHOOK_URL ends with '/exec')"
             )
-        raise RuntimeError(f"HTTP {exc.code} {exc.reason}{hint}") from exc
+        raise RuntimeError(f"HTTP {exc.code} {exc.reason}{hint} | response={body_snippet}") from exc
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError:
