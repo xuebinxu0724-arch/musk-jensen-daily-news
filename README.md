@@ -13,7 +13,7 @@
 ## 最新日报
 
 <!-- LATEST_REPORTS_START -->
-- 暂无历史日报（工作流首次运行后将自动更新）
+- [2026-12-01 每日简报](reports/2026-12-01.md)
 <!-- LATEST_REPORTS_END -->
 
 ---
