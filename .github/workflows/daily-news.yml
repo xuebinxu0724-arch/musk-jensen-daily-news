@@ -1,0 +1,105 @@
+name: Daily Musk & Jensen News
+
+on:
+  schedule:
+    # 每天北京时间 09:00（UTC 01:00）
+    - cron: '0 1 * * *'
+  workflow_dispatch:
+    inputs:
+      date:
+        description: '覆盖日报日期（可选，格式 YYYY-MM-DD，默认北京时间今天）'
+        required: false
+        default: ''
+      skip_email:
+        description: '本次运行跳过发送邮件'
+        required: false
+        type: boolean
+        default: false
+      skip_gdrive:
+        description: '本次运行跳过上传 Google Drive'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-news-pipeline
+  cancel-in-progress: false
+
+jobs:
+  fetch-and-deliver:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run daily news pipeline
+        id: run_pipeline
+        continue-on-error: true
+        env:
+          # AI 摘要配置（Gemini / OpenAI 二选一，均不填时自动降级为原始 RSS 速览）
+          AI_PROVIDER: ${{ secrets.AI_PROVIDER }}
+          AI_MODEL: ${{ secrets.AI_MODEL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
+          # 邮件 SMTP 配置
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          # Google Drive 配置（反重力测试 目录）
+          GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID }}
+          GDRIVE_WEBHOOK_URL: ${{ secrets.GDRIVE_WEBHOOK_URL }}
+          GDRIVE_WEBHOOK_SECRET: ${{ secrets.GDRIVE_WEBHOOK_SECRET }}
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
+          GDRIVE_UPLOAD_AS_DOC: ${{ secrets.GDRIVE_UPLOAD_AS_DOC }}
+          # 手动触发参数
+          INPUT_DATE: ${{ inputs.date }}
+          INPUT_SKIP_EMAIL: ${{ inputs.skip_email }}
+          INPUT_SKIP_GDRIVE: ${{ inputs.skip_gdrive }}
+        run: |
+          ARGS=()
+          if [ -n "$INPUT_DATE" ]; then
+            ARGS+=(--date "$INPUT_DATE")
+          fi
+          if [ "$INPUT_SKIP_EMAIL" = "true" ]; then
+            ARGS+=(--skip-email)
+          fi
+          if [ "$INPUT_SKIP_GDRIVE" = "true" ]; then
+            ARGS+=(--skip-gdrive)
+          fi
+          python -m src.main "${ARGS[@]}"
+
+      - name: Commit and push Markdown report
+        if: ${{ !cancelled() }}
+        env:
+          INPUT_DATE: ${{ inputs.date }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add reports/ README.md
+          if git diff --cached --quiet; then
+            echo "No report changes to commit."
+          else
+            REPORT_DATE="${INPUT_DATE:-$(TZ=Asia/Shanghai date +%Y-%m-%d)}"
+            git commit -m "chore(report): add daily news report for ${REPORT_DATE}"
+            git push
+          fi
+
+      - name: Fail job if pipeline reported an error
+        if: steps.run_pipeline.outcome == 'failure'
+        run: |
+          echo "Daily news pipeline encountered an error. Check logs above."
+          exit 1

@@ -1,0 +1,62 @@
+{
+  "timezone_offset_hours": 8,
+  "lookback_hours": 36,
+  "max_items_per_category": 15,
+  "min_items_fallback": 6,
+  "categories": [
+    {
+      "id": "musk",
+      "name": "马斯克及旗下公司",
+      "description": "Elon Musk、Tesla、SpaceX/Starlink、xAI/Grok、X、Neuralink、The Boring Company",
+      "feeds": [
+        {
+          "label": "Elon Musk (EN)",
+          "tag": "马斯克",
+          "url": "https://news.google.com/rss/search?q=%22Elon+Musk%22+when:2d&hl=en-US&gl=US&ceid=US:en"
+        },
+        {
+          "label": "Tesla (EN)",
+          "tag": "Tesla",
+          "url": "https://news.google.com/rss/search?q=Tesla+(FSD+OR+Robotaxi+OR+Optimus+OR+Musk+OR+EV+OR+earnings)+when:2d&hl=en-US&gl=US&ceid=US:en"
+        },
+        {
+          "label": "SpaceX & Starlink (EN)",
+          "tag": "SpaceX",
+          "url": "https://news.google.com/rss/search?q=(SpaceX+OR+Starship+OR+Starlink)+when:2d&hl=en-US&gl=US&ceid=US:en"
+        },
+        {
+          "label": "xAI, Grok & Neuralink (EN)",
+          "tag": "xAI/Neuralink",
+          "url": "https://news.google.com/rss/search?q=(xAI+OR+%22Grok+AI%22+OR+Neuralink)+when:2d&hl=en-US&gl=US&ceid=US:en"
+        },
+        {
+          "label": "马斯克 / 特斯拉 / SpaceX / xAI (ZH)",
+          "tag": "中文资讯",
+          "url": "https://news.google.com/rss/search?q=(%E9%A9%AC%E6%96%AF%E5%85%8B+OR+%E7%89%B9%E6%96%AF%E6%8B%89+OR+SpaceX+OR+xAI+OR+Neuralink)+when:2d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans"
+        }
+      ]
+    },
+    {
+      "id": "jensen",
+      "name": "黄仁勋及英伟达",
+      "description": "Jensen Huang、NVIDIA（英伟达）、Blackwell/Rubin/CUDA/AI 算力生态",
+      "feeds": [
+        {
+          "label": "Jensen Huang (EN)",
+          "tag": "黄仁勋",
+          "url": "https://news.google.com/rss/search?q=%22Jensen+Huang%22+when:2d&hl=en-US&gl=US&ceid=US:en"
+        },
+        {
+          "label": "NVIDIA (EN)",
+          "tag": "NVIDIA",
+          "url": "https://news.google.com/rss/search?q=NVIDIA+(AI+OR+Blackwell+OR+Rubin+OR+CUDA+OR+chip+OR+GPU+OR+earnings)+when:2d&hl=en-US&gl=US&ceid=US:en"
+        },
+        {
+          "label": "黄仁勋 / 英伟达 (ZH)",
+          "tag": "中文资讯",
+          "url": "https://news.google.com/rss/search?q=(%E9%BB%84%E4%BB%81%E5%8B%8B+OR+%E8%8B%B1%E4%BC%9F%E8%BE%BE+OR+NVIDIA)+when:2d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans"
+        }
+      ]
+    }
+  ]
+}

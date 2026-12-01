@@ -1,0 +1,297 @@
+"""Unit tests for the Musk & Jensen Huang daily news pipeline."""
+
+from __future__ import annotations
+
+import io
+import json
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from src.config import AppConfig, CategoryConfig, FeedSource, load_config
+from src.fetcher import (
+    NewsItem,
+    deduplicate_items,
+    filter_recent_items,
+    parse_feed_xml,
+)
+from src.gdrive_uploader import upload_report_to_gdrive
+from src.mailer import markdown_to_html, send_email_report
+from src.reporter import (
+    README_END_MARKER,
+    README_START_MARKER,
+    render_report_markdown,
+    save_report,
+    update_readme_index,
+)
+from src.summarizer import resolve_ai_provider, summarize_news
+
+SAMPLE_RSS_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Google News</title>
+    <item>
+      <title>Tesla unveils next-gen Robotaxi update - TechCrunch</title>
+      <link>https://example.com/tesla-1</link>
+      <pubDate>Tue, 01 Dec 2026 08:00:00 GMT</pubDate>
+      <source url="https://techcrunch.com">TechCrunch</source>
+      <description>&lt;a href="https://example.com/tesla-1"&gt;Tesla unveils next-gen Robotaxi update&lt;/a&gt;</description>
+    </item>
+    <item>
+      <title>Tesla unveils next-gen Robotaxi update - Reuters</title>
+      <link>https://example.com/tesla-dup</link>
+      <pubDate>Tue, 01 Dec 2026 07:30:00 GMT</pubDate>
+      <source url="https://reuters.com">Reuters</source>
+      <description>Duplicate story</description>
+    </item>
+    <item>
+      <title>SpaceX Starship reaches orbit milestone</title>
+      <link>https://example.com/spacex-1</link>
+      <pubDate>Mon, 30 Nov 2026 12:00:00 GMT</pubDate>
+      <description>Starship launch success</description>
+    </item>
+  </channel>
+</rss>
+"""
+
+SAMPLE_ATOM_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>NVIDIA News</title>
+  <entry>
+    <title>Jensen Huang announces Rubin architecture roadmap</title>
+    <link href="https://example.com/nvidia-1"/>
+    <published>2026-12-01T06:00:00Z</published>
+    <summary>&lt;p&gt;New AI GPU details.&lt;/p&gt;</summary>
+  </entry>
+</feed>
+"""
+
+
+def _make_config(**overrides) -> AppConfig:
+    defaults = dict(
+        timezone_offset_hours=8,
+        lookback_hours=36,
+        max_items_per_category=15,
+        min_items_fallback=2,
+        categories=[
+            CategoryConfig(
+                id="musk",
+                name="马斯克及旗下公司",
+                description="Elon Musk, Tesla, SpaceX, xAI",
+                feeds=[FeedSource(label="Test Musk", tag="Tesla", url="https://example.com/rss")],
+            ),
+            CategoryConfig(
+                id="jensen",
+                name="黄仁勋及英伟达",
+                description="Jensen Huang, NVIDIA",
+                feeds=[FeedSource(label="Test NVIDIA", tag="NVIDIA", url="https://example.com/atom")],
+            ),
+        ],
+        ai_provider="",
+        gemini_api_key="",
+        openai_api_key="",
+        openai_base_url="https://api.openai.com/v1",
+        ai_model="",
+        smtp_host="",
+        smtp_port=465,
+        smtp_user="",
+        smtp_pass="",
+        email_to=[],
+        email_from="",
+        gdrive_folder_id="folder123",
+        gdrive_webhook_url="",
+        gdrive_webhook_secret="",
+        gdrive_client_id="",
+        gdrive_client_secret="",
+        gdrive_refresh_token="",
+        gdrive_upload_as_doc=False,
+    )
+    defaults.update(overrides)
+    return AppConfig(**defaults)
+
+
+class PipelineTests(unittest.TestCase):
+    def test_load_default_sources_config(self) -> None:
+        cfg = load_config()
+        self.assertEqual(cfg.timezone_offset_hours, 8)
+        self.assertEqual([c.id for c in cfg.categories], ["musk", "jensen"])
+        self.assertGreaterEqual(len(cfg.categories[0].feeds), 4)
+        self.assertGreaterEqual(len(cfg.categories[1].feeds), 3)
+
+    def test_parse_rss_and_dedup(self) -> None:
+        cfg = _make_config()
+        cat = cfg.categories[0]
+        parsed = parse_feed_xml(SAMPLE_RSS_XML, cat, cat.feeds[0])
+        self.assertEqual(len(parsed), 3)
+        self.assertEqual(parsed[0].title, "Tesla unveils next-gen Robotaxi update")
+        self.assertEqual(parsed[0].source, "TechCrunch")
+
+        deduped = deduplicate_items(parsed)
+        self.assertEqual(len(deduped), 2)
+        self.assertEqual(deduped[0].link, "https://example.com/tesla-1")
+
+    def test_parse_atom(self) -> None:
+        cfg = _make_config()
+        cat = cfg.categories[1]
+        parsed = parse_feed_xml(SAMPLE_ATOM_XML, cat, cat.feeds[0])
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0].title, "Jensen Huang announces Rubin architecture roadmap")
+        self.assertEqual(parsed[0].snippet, "New AI GPU details.")
+
+    def test_filter_recent_with_fallback(self) -> None:
+        now = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+        old_item = NewsItem(
+            category_id="musk",
+            category_name="马斯克及旗下公司",
+            tag="Tesla",
+            title="Older story",
+            link="https://example.com/old",
+            source="News",
+            published=now - timedelta(hours=72),
+            snippet="",
+        )
+        fresh_item = NewsItem(
+            category_id="musk",
+            category_name="马斯克及旗下公司",
+            tag="Tesla",
+            title="Fresh story",
+            link="https://example.com/fresh",
+            source="News",
+            published=now - timedelta(hours=2),
+            snippet="",
+        )
+        # Only 1 fresh item < min_fallback=2 -> keeps both
+        res = filter_recent_items([fresh_item, old_item], now, 24, max_items=10, min_fallback=2)
+        self.assertEqual(len(res), 2)
+
+        # With min_fallback=1 -> keeps only fresh item
+        res2 = filter_recent_items([fresh_item, old_item], now, 24, max_items=10, min_fallback=1)
+        self.assertEqual(len(res2), 1)
+        self.assertEqual(res2[0].title, "Fresh story")
+
+    def test_summarizer_fallback_and_gemini(self) -> None:
+        cfg = _make_config()
+        item = NewsItem(
+            category_id="musk",
+            category_name="马斯克及旗下公司",
+            tag="SpaceX",
+            title="Starship test flight",
+            link="https://example.com/s",
+            source="SpaceNews",
+            published=datetime(2026, 12, 1, 1, 0, tzinfo=timezone.utc),
+            snippet="",
+        )
+        news = {"musk": [item], "jensen": []}
+
+        # No API key -> fallback
+        summary, engine = summarize_news(news, cfg, report_date="2026-12-01")
+        self.assertIn("Fallback", engine)
+        self.assertIn("Starship test flight", summary)
+
+        # Gemini API mocked
+        cfg_gemini = _make_config(gemini_api_key="fake-key")
+        self.assertEqual(resolve_ai_provider(cfg_gemini)[0], "gemini")
+        fake_resp = json.dumps(
+            {"candidates": [{"content": {"parts": [{"text": "## 今日核心要点\n- 测试摘要"}]}}]}
+        ).encode("utf-8")
+        cm = MagicMock()
+        cm.__enter__.return_value = io.BytesIO(fake_resp)
+        with patch("urllib.request.urlopen", return_value=cm):
+            summary2, engine2 = summarize_news(news, cfg_gemini, report_date="2026-12-01")
+        self.assertIn("Gemini", engine2)
+        self.assertIn("测试摘要", summary2)
+
+    def test_reporter_and_readme_index(self) -> None:
+        cfg = _make_config()
+        now = datetime(2026, 12, 1, 1, 0, tzinfo=timezone.utc)
+        md = render_report_markdown(
+            report_date="2026-12-01",
+            generated_at=now,
+            summary_md="## 今日核心要点\n- 要点 1",
+            ai_engine="Gemini (gemini-2.5-flash)",
+            news_by_category={"musk": [], "jensen": []},
+            config=cfg,
+        )
+        self.assertIn("马斯克 & 黄仁勋 每日动态简报（2026-12-01）", md)
+        self.assertIn("2026-12-01 09:00 UTC+8", md)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reports_dir = root / "reports"
+            readme = root / "README.md"
+            readme.write_text(
+                f"# Title\n{README_START_MARKER}\nold\n{README_END_MARKER}\n",
+                encoding="utf-8",
+            )
+            saved = save_report("2026-12-01", md, reports_dir=reports_dir)
+            self.assertTrue(saved.exists())
+            updated = update_readme_index(readme_path=readme, reports_dir=reports_dir)
+            self.assertTrue(updated)
+            self.assertIn("[2026-12-01 每日简报](reports/2026-12-01.md)", readme.read_text("utf-8"))
+
+    def test_mailer_html_and_smtp(self) -> None:
+        html_out = markdown_to_html("# 标题\n\n- **重点** [链接](https://example.com)\n")
+        self.assertIn("<h1", html_out)
+        self.assertIn("<strong>重点</strong>", html_out)
+        self.assertIn('href="https://example.com"', html_out)
+
+        # Missing SMTP config skips gracefully
+        cfg_empty = _make_config()
+        self.assertFalse(send_email_report("Test", "# Hi", cfg_empty))
+
+        # Valid SSL SMTP mocked
+        cfg_smtp = _make_config(
+            smtp_host="smtp.example.com",
+            smtp_port=465,
+            smtp_user="bot@example.com",
+            smtp_pass="secret",
+            email_to=["user@example.com"],
+        )
+        with patch("smtplib.SMTP_SSL") as mock_ssl:
+            sent = send_email_report("日报标题", "# 内容", cfg_smtp)
+        self.assertTrue(sent)
+        mock_ssl.assert_called_once()
+
+    def test_gdrive_uploader_modes(self) -> None:
+        # Unconfigured -> skips gracefully
+        self.assertFalse(upload_report_to_gdrive("test.md", "# hi", _make_config()))
+
+        # Webhook mode
+        cfg_wh = _make_config(
+            gdrive_webhook_url="https://script.google.com/macros/s/fake/exec",
+            gdrive_webhook_secret="sec",
+        )
+        cm = MagicMock()
+        cm.__enter__.return_value = io.BytesIO(b'{"ok": true, "fileId": "abc"}')
+        with patch("urllib.request.urlopen", return_value=cm) as mock_open:
+            ok = upload_report_to_gdrive("2026-12-01.md", "# content", cfg_wh)
+        self.assertTrue(ok)
+        mock_open.assert_called_once()
+
+        # OAuth2 mode
+        cfg_oauth = _make_config(
+            gdrive_client_id="cid",
+            gdrive_client_secret="csec",
+            gdrive_refresh_token="rtok",
+            gdrive_folder_id="folder123",
+        )
+        responses = [
+            io.BytesIO(b'{"access_token": "tok123"}'),
+            io.BytesIO(b'{"files": []}'),
+            io.BytesIO(b'{"id": "newfile", "name": "2026-12-01.md"}'),
+        ]
+        cms = []
+        for buf in responses:
+            m = MagicMock()
+            m.__enter__.return_value = buf
+            cms.append(m)
+        with patch("urllib.request.urlopen", side_effect=cms) as mock_open2:
+            ok2 = upload_report_to_gdrive("2026-12-01.md", "# content", cfg_oauth)
+        self.assertTrue(ok2)
+        self.assertEqual(mock_open2.call_count, 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
