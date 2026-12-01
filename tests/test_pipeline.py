@@ -6,6 +6,7 @@ import io
 import json
 import tempfile
 import unittest
+import urllib.error
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -193,7 +194,7 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("Fallback", engine)
         self.assertIn("Starship test flight", summary)
 
-        # Gemini API mocked
+        # Gemini API mocked (including 503 retry recovery)
         cfg_gemini = _make_config(gemini_api_key="fake-key")
         self.assertEqual(resolve_ai_provider(cfg_gemini)[0], "gemini")
         fake_resp = json.dumps(
@@ -201,10 +202,22 @@ class PipelineTests(unittest.TestCase):
         ).encode("utf-8")
         cm = MagicMock()
         cm.__enter__.return_value = io.BytesIO(fake_resp)
-        with patch("urllib.request.urlopen", return_value=cm):
+        err_503 = urllib.error.HTTPError(
+            url="https://example.com",
+            code=503,
+            msg="Service Unavailable",
+            hdrs=None,  # type: ignore[arg-type]
+            fp=io.BytesIO(b'{"error": {"code": 503}}'),
+        )
+        with (
+            patch("urllib.request.urlopen", side_effect=[err_503, cm]) as mock_open,
+            patch("time.sleep") as mock_sleep,
+        ):
             summary2, engine2 = summarize_news(news, cfg_gemini, report_date="2026-12-01")
         self.assertIn("Gemini", engine2)
         self.assertIn("测试摘要", summary2)
+        self.assertEqual(mock_open.call_count, 2)
+        mock_sleep.assert_called_once()
 
     def test_reporter_and_readme_index(self) -> None:
         cfg = _make_config()
