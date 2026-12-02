@@ -640,7 +640,7 @@ def _render_outro_overlay(
             y += 56
 
     f_cta = _load_pil_font(font_bold, 30)
-    cta = "每天 09:00 自动推送 · GitHub + Gmail + Drive"
+    cta = "每天 21:38 自动推送 · GitHub + Gmail + Drive"
     cb = draw.textbbox((0, 0), cta, font=f_cta)
     draw.text(((W - (cb[2] - cb[0])) // 2, 1488), cta, font=f_cta, fill=(148, 163, 184, 235))
 

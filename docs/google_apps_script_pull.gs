@@ -10,7 +10,7 @@
  * 3. 在编辑器顶部函数下拉框选择 syncDailyReportFromGitHub，点 ▶ 运行测试。
  * 4. 在左侧「⏰ 触发器」-> 添加触发器：
  *    - 函数：syncDailyReportFromGitHub
- *    - 活动来源：时间驱动 -> 按日定时器 -> 上午 9 点到 10 点
+ *    - 活动来源：时间驱动 -> 按日定时器 -> 晚上 10 点到 11 点（22:00-23:00）
  */
 
 var REPO = 'xuebinxu0724-arch/musk-jensen-daily-news';
