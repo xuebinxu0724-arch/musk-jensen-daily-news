@@ -1,6 +1,6 @@
 # 马斯克 & 黄仁勋 每日动态追踪（GitHub Actions）
 
-每天 **北京时间 09:00（UTC 01:00）** 自动通过 GitHub Actions 抓取 **埃隆·马斯克（Elon Musk）** 与 **黄仁勋（Jensen Huang）** 及其关联公司（Tesla、SpaceX/Starlink、xAI/Grok、X、Neuralink、NVIDIA）的最新中英文新闻 RSS，调用 AI 生成结构化中文简报与 **9:16 竖屏配音短视频**，并自动完成多路输出：
+每天 **北京时间 21:38（UTC 13:38）** 自动通过 GitHub Actions 抓取 **埃隆·马斯克（Elon Musk）** 与 **黄仁勋（Jensen Huang）** 及其关联公司（Tesla、SpaceX/Starlink、xAI/Grok、X、Neuralink、NVIDIA）的最新中英文新闻 RSS，调用 AI 生成结构化中文简报与 **9:16 竖屏配音短视频**，并自动完成多路输出：
 
 1. **归档到本仓库**：自动保存文字日报为 `reports/YYYY-MM-DD.md`，并更新下方「最新日报」索引。
 2. **生成 9:16 竖屏配音短视频**：自动生成含微软神经网络中文主播语音（`zh-CN-YunxiNeural`）、毫秒同步字幕、Studio 真实电钢/钢琴伴奏（自动闪避人声）的 `1080×1920` 高清 MP4，并发布至仓库 [daily-videos Release](https://github.com/xuebinxu0724-arch/musk-jensen-daily-news/releases/tag/daily-videos)（不膨胀 Git 体积）。

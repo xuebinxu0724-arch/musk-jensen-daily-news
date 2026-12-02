@@ -78,7 +78,7 @@ JSON 格式要求：
   "outro_narration": [
     "总结句第一句(<=20字)",
     "总结句第二句(<=20字)",
-    "每天上午九点，简报自动送达"
+    "每天晚间，简报自动送达"
   ]
 }}
 
@@ -191,7 +191,7 @@ def _parse_storyboard_dict(
 
     outro_narration = _clean_narration(
         data.get("outro_narration") or [],
-        ["以上就是今日马斯克与黄仁勋核心动态", "每天上午九点，简报自动送达"],
+        ["以上就是今日马斯克与黄仁勋核心动态", "每天晚间，简报自动送达"],
     )
 
     return VideoStoryboard(
@@ -273,7 +273,7 @@ def build_fallback_storyboard(
             "完整原文链接与深度摘要已同步归档至 GitHub 仓库与邮箱。\n\n"
             "持续追踪马斯克与黄仁勋及其核心企业的一线变化。"
         ),
-        outro_narration=["以上就是今日核心科技简报", "每天上午九点，简报自动送达"],
+        outro_narration=["以上就是今日核心科技简报", "每天晚间，简报自动送达"],
     )
 
 

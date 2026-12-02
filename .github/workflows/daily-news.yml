@@ -2,8 +2,8 @@ name: Daily Musk & Jensen News
 
 on:
   schedule:
-    # 每天北京时间 09:00（UTC 01:00）
-    - cron: '0 1 * * *'
+    # 每天北京时间 21:38（UTC 13:38）
+    - cron: '38 13 * * *'
   workflow_dispatch:
     inputs:
       date:
