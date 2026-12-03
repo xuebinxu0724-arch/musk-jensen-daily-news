@@ -49,14 +49,21 @@ jobs:
         id: meta
         env:
           INPUT_DATE: ${{ inputs.date }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           REPORT_DATE="${INPUT_DATE:-$(TZ=Asia/Shanghai date +%Y-%m-%d)}"
           echo "report_date=${REPORT_DATE}" >> "$GITHUB_OUTPUT"
           echo "video_file=/tmp/video_out/${REPORT_DATE}-daily-briefing.mp4" >> "$GITHUB_OUTPUT"
           echo "video_url=https://github.com/${GITHUB_REPOSITORY}/releases/download/daily-videos/${REPORT_DATE}-daily-briefing.mp4" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = "schedule" ] && [ -f "reports/${REPORT_DATE}.md" ]; then
+            echo "Today's report (reports/${REPORT_DATE}.md) already exists; skipping backup schedule run to avoid duplicate emails."
+            echo "skip_all=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip_all=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Install video, TTS, and Studio SoundFont dependencies
-        if: ${{ inputs.skip_video != true }}
+        if: ${{ steps.meta.outputs.skip_all != 'true' && inputs.skip_video != true }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg fluidsynth fluid-soundfont-gm fonts-noto-cjk
@@ -64,6 +71,7 @@ jobs:
 
       - name: Fetch news, summarize with AI, and render vertical video
         id: run_pipeline
+        if: ${{ steps.meta.outputs.skip_all != 'true' }}
         continue-on-error: true
         env:
           AI_PROVIDER: ${{ secrets.AI_PROVIDER }}
@@ -96,7 +104,7 @@ jobs:
           python -m src.main "${ARGS[@]}"
 
       - name: Publish daily vertical video to GitHub Release
-        if: ${{ !cancelled() && inputs.skip_video != true }}
+        if: ${{ !cancelled() && steps.meta.outputs.skip_all != 'true' && inputs.skip_video != true }}
         env:
           GH_TOKEN: ${{ github.token }}
           VIDEO_FILE: ${{ steps.meta.outputs.video_file }}
@@ -113,7 +121,7 @@ jobs:
           gh release upload daily-videos "$VIDEO_FILE" --clobber
 
       - name: Commit and push Markdown report
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.meta.outputs.skip_all != 'true' }}
         env:
           REPORT_DATE: ${{ steps.meta.outputs.report_date }}
         run: |
@@ -129,7 +137,7 @@ jobs:
           fi
 
       - name: Send daily report email (with live video link)
-        if: ${{ !cancelled() && inputs.skip_email != true }}
+        if: ${{ !cancelled() && steps.meta.outputs.skip_all != 'true' && inputs.skip_email != true }}
         env:
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
@@ -147,7 +155,7 @@ jobs:
           fi
 
       - name: Fail job if pipeline reported an error
-        if: steps.run_pipeline.outcome == 'failure'
+        if: steps.meta.outputs.skip_all != 'true' && steps.run_pipeline.outcome == 'failure'
         run: |
           echo "Daily news pipeline encountered an error. Check logs above."
           exit 1
