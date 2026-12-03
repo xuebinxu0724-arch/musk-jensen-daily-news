@@ -12,6 +12,7 @@
 ## 最新日报
 
 <!-- LATEST_REPORTS_START -->
+- [2026-12-03 每日简报](reports/2026-12-03.md)
 - [2026-12-02 每日简报](reports/2026-12-02.md)
 - [2026-12-01 每日简报](reports/2026-12-01.md)
 <!-- LATEST_REPORTS_END -->
