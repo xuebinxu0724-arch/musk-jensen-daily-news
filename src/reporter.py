@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from .config import AppConfig, ROOT_DIR
 from .fetcher import NewsItem
@@ -21,6 +22,9 @@ def render_report_markdown(
     news_by_category: dict[str, list[NewsItem]],
     config: AppConfig,
     video_url: str = "",
+    cover_url: str = "",
+    youtube_url: str = "",
+    publish_copy: Any | None = None,
 ) -> str:
     total = sum(len(items) for items in news_by_category.values())
     ts_str = generated_at.astimezone(config.tz).strftime("%Y-%m-%d %H:%M UTC+8")
@@ -34,6 +38,27 @@ def render_report_markdown(
     ]
     if video_url:
         lines.append(f"- **竖屏配音短视频**：[点击观看 / 下载今日 MP4（9:16 配音+字幕）]({video_url})")
+    if cover_url:
+        lines.append(f"- **视频号高清封面**：[点击下载今日 9:16 封面图 JPG]({cover_url})")
+    if youtube_url:
+        lines.append(f"- **YouTube Shorts**：[已自动发布，点击观看]({youtube_url})")
+
+    if publish_copy is not None:
+        lines.extend(
+            [
+                "",
+                "---",
+                "",
+                "## 微信视频号一键发布素材（可直接复制）",
+                "",
+                f"- **短标题**：{publish_copy.wechat_title}",
+                "- **正文与话题标签**：",
+                "",
+                "```text",
+                publish_copy.wechat_description,
+                "```",
+            ]
+        )
 
     lines.extend(
         [

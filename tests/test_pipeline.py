@@ -405,6 +405,82 @@ class PipelineTests(unittest.TestCase):
             write_ass_subtitles([(0.5, 2.5, "12月1日科技简报")], ass)
             self.assertIn("12月1日科技简报", ass.read_text(encoding="utf-8"))
 
+    def test_youtube_uploader_and_wechat_notifier(self) -> None:
+        from src.storyboard import PublishCopy
+        from src.wechat_notifier import send_wechat_publish_reminder
+        from src.youtube_uploader import upload_to_youtube_shorts
+
+        pub = PublishCopy(
+            wechat_title="英伟达联手SpaceX",
+            wechat_cover_subtitle="12月4日 · 马斯克与黄仁勋",
+            wechat_description="今日核心动态速览\n#马斯克 #黄仁勋 #英伟达",
+            youtube_title="12月4日科技简报 #Shorts",
+            youtube_description="每日 AI 动态 #Shorts",
+            youtube_tags=["马斯克", "NVIDIA", "Shorts"],
+        )
+
+        # Unconfigured -> both skip gracefully
+        cfg_empty = _make_config()
+        with tempfile.TemporaryDirectory() as tmp:
+            mp4 = Path(tmp) / "test.mp4"
+            mp4.write_bytes(b"fake-mp4-data")
+            self.assertIsNone(upload_to_youtube_shorts(mp4, pub, cfg_empty))
+            self.assertFalse(send_wechat_publish_reminder("2026-12-04", pub, cfg_empty))
+
+            # Mocked YouTube OAuth + Resumable Upload
+            cfg_yt = _make_config(
+                youtube_client_id="yt_cid",
+                youtube_client_secret="yt_csec",
+                youtube_refresh_token="yt_rtok",
+                youtube_privacy_status="unlisted",
+            )
+            resp_token = MagicMock()
+            resp_token.__enter__.return_value = io.BytesIO(b'{"access_token": "yt_tok"}')
+
+            resp_init = MagicMock()
+            init_inner = MagicMock()
+            init_inner.headers = {"Location": "https://upload.example.com/session123"}
+            resp_init.__enter__.return_value = init_inner
+
+            resp_put = MagicMock()
+            resp_put.__enter__.return_value = io.BytesIO(b'{"id": "abc123XYZ"}')
+
+            with patch(
+                "urllib.request.urlopen",
+                side_effect=[resp_token, resp_init, resp_put],
+            ):
+                yt_res = upload_to_youtube_shorts(mp4, pub, cfg_yt)
+            self.assertIsNotNone(yt_res)
+            assert yt_res is not None
+            self.assertEqual(yt_res.shorts_url, "https://www.youtube.com/shorts/abc123XYZ")
+            self.assertEqual(yt_res.privacy_status, "unlisted")
+
+        # Mocked ServerChan + WeCom push
+        cfg_wx = _make_config(
+            serverchan_sendkey="SCT123",
+            wecom_webhook_url="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=fake",
+        )
+        r_sc = MagicMock()
+        r_sc.__enter__.return_value = io.BytesIO(b'{"code": 0}')
+        r_wc = MagicMock()
+        r_wc.__enter__.return_value = io.BytesIO(b'{"errcode": 0}')
+        with patch("urllib.request.urlopen", side_effect=[r_sc, r_wc]) as mock_wx:
+            sent = send_wechat_publish_reminder(
+                "2026-12-04",
+                pub,
+                cfg_wx,
+                video_url="https://example.com/v.mp4",
+                cover_url="https://example.com/c.jpg",
+                youtube_url="https://www.youtube.com/shorts/abc123XYZ",
+            )
+        self.assertTrue(sent)
+        self.assertEqual(mock_wx.call_count, 2)
+
+        # HTML email renders fenced code blocks cleanly
+        html_out = markdown_to_html("## 素材\n```text\n第一行\n#标签\n```\n")
+        self.assertIn("<pre ", html_out)
+        self.assertIn("#标签", html_out)
+
 
 if __name__ == "__main__":
     unittest.main()

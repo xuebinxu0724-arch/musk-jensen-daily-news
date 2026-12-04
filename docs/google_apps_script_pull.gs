@@ -1,23 +1,11 @@
 /**
- * Google Apps Script（准点调度 + 自动同步一体版，推荐）：
- * 解决 GitHub Actions 免费版原生 cron 延迟 1~2 小时或偶尔漏跑的问题。
- *
- * 工作流程：
- *   1. triggerGitHubDailyNews() 每天按时调用 GitHub workflow_dispatch 接口（误差 < 1 分钟），
- *      立即触发 GitHub Actions 生成今日文字简报 + 9:16 配音短视频 + 发送 Gmail 邮件。
- *   2. 触发成功后，自动预约 8 分钟后运行 syncDailyReportFromGitHub()，
- *      把刚出炉的 Markdown 简报和 MP4 视频拉取保存到 Google Drive 指定目录。
- *
- * 一次性配置步骤：
- *   1. 在 GitHub 生成一个最小权限 Fine-grained Token：
- *      https://github.com/settings/personal-access-tokens/new
- *      - Repository access: Only select repositories -> musk-jensen-daily-news
- *      - Permissions -> Repository permissions -> Actions: Read and write
- *   2. 在 Apps Script 左侧「⚙️ 项目设置 -> 脚本属性」中添加：
- *      - 属性: GH_PAT    值: 粘贴上面生成的 github_pat_...
- *   3. 只需在左侧「⏰ 触发器」添加 1 个每日触发器：
- *      - 函数: triggerGitHubDailyNews
- *      - 活动来源: 时间驱动 -> 按日定时器 -> 选择你希望的时段（例如 晚上 9 点到 10 点）
+ * Google Apps Script（准点调度 + 自动同步 4 件套一体版）：
+ *   1. triggerGitHubDailyNews() 每天准点触发 GitHub Actions，并预约 8 分钟后同步网盘；
+ *   2. syncDailyReportFromGitHub() 自动把当天 4 份文件拉入 Google Drive 指定目录：
+ *      - 文字简报 (.md)
+ *      - 9:16 竖屏配音短视频 (.mp4)
+ *      - 视频号高清封面图 (.jpg)
+ *      - 视频号一键复制发布文案与标签 (.txt)
  */
 
 var REPO = 'xuebinxu0724-arch/musk-jensen-daily-news';
@@ -47,9 +35,8 @@ function triggerGitHubDailyNews() {
   if (code !== 204) {
     throw new Error('触发 GitHub Actions 失败: HTTP ' + code + ' ' + resp.getContentText());
   }
-  Logger.log('已准点触发 GitHub Actions (HTTP 204)，将在 8 分钟后自动同步文件至 Google Drive。');
+  Logger.log('已准点触发 GitHub Actions，8 分钟后自动同步全部文件至 Google Drive。');
 
-  // 清理残留的一次性延迟同步触发器，避免累积
   _cleanupSyncTriggers();
   ScriptApp.newTrigger('syncDailyReportFromGitHub')
     .timeBased()
@@ -60,42 +47,73 @@ function triggerGitHubDailyNews() {
 function syncDailyReportFromGitHub() {
   var today = Utilities.formatDate(new Date(), 'Asia/Shanghai', 'yyyy-MM-dd');
   var folder = DriveApp.getFolderById(FOLDER_ID);
+  var releaseBase = 'https://github.com/' + REPO + '/releases/download/daily-videos/' + today;
 
-  // 1. 同步当天 Markdown 文字简报
-  var mdUrl = 'https://raw.githubusercontent.com/' + REPO + '/main/reports/' + today + '.md';
-  var mdResp = UrlFetchApp.fetch(mdUrl, { muteHttpExceptions: true });
-  if (mdResp.getResponseCode() === 200) {
-    var mdName = today + '-马斯克与黄仁勋动态简报.md';
-    var mdContent = mdResp.getContentText('UTF-8');
-    var existingMd = folder.getFilesByName(mdName);
-    if (existingMd.hasNext()) {
-      existingMd.next().setContent(mdContent);
-      Logger.log('已更新文字简报: ' + mdName);
-    } else {
-      folder.createFile(mdName, mdContent, 'text/markdown');
-      Logger.log('已创建文字简报: ' + mdName);
-    }
-  } else {
-    Logger.log('今日文字简报尚未生成或拉取失败: HTTP ' + mdResp.getResponseCode());
-  }
+  // 1. 文字简报 (.md)
+  _syncTextFile(
+    folder,
+    'https://raw.githubusercontent.com/' + REPO + '/main/reports/' + today + '.md',
+    today + '-马斯克与黄仁勋动态简报.md',
+    'text/markdown'
+  );
 
-  // 2. 同步当天 9:16 竖屏配音短视频 MP4（从 GitHub Releases 拉取）
-  var mp4Url = 'https://github.com/' + REPO + '/releases/download/daily-videos/' + today + '-daily-briefing.mp4';
-  var mp4Resp = UrlFetchApp.fetch(mp4Url, { muteHttpExceptions: true, followRedirects: true });
-  if (mp4Resp.getResponseCode() === 200) {
-    var mp4Name = today + '-马斯克与黄仁勋每日简报-竖屏-配音版.mp4';
-    var blob = mp4Resp.getBlob().setName(mp4Name).setContentType('video/mp4');
-    var existingMp4 = folder.getFilesByName(mp4Name);
-    while (existingMp4.hasNext()) {
-      existingMp4.next().setTrashed(true);
-    }
-    folder.createFile(blob);
-    Logger.log('已同步竖屏配音短视频: ' + mp4Name);
-  } else {
-    Logger.log('今日短视频尚未发布或拉取失败: HTTP ' + mp4Resp.getResponseCode());
-  }
+  // 2. 视频号一键发布文案与话题标签 (.txt)
+  _syncTextFile(
+    folder,
+    releaseBase + '-wechat-copy.txt',
+    today + '-视频号发布文案.txt',
+    'text/plain'
+  );
+
+  // 3. 视频号高清竖屏封面图 (.jpg)
+  _syncBinaryFile(
+    folder,
+    releaseBase + '-cover.jpg',
+    today + '-视频号封面.jpg',
+    'image/jpeg'
+  );
+
+  // 4. 9:16 竖屏配音短视频 (.mp4)
+  _syncBinaryFile(
+    folder,
+    releaseBase + '-daily-briefing.mp4',
+    today + '-马斯克与黄仁勋每日简报-竖屏-配音版.mp4',
+    'video/mp4'
+  );
 
   _cleanupSyncTriggers();
+}
+
+function _syncTextFile(folder, url, filename, mimeType) {
+  var resp = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true });
+  if (resp.getResponseCode() !== 200) {
+    Logger.log('跳过 ' + filename + ': HTTP ' + resp.getResponseCode());
+    return;
+  }
+  var content = resp.getContentText('UTF-8');
+  var existing = folder.getFilesByName(filename);
+  if (existing.hasNext()) {
+    existing.next().setContent(content);
+    Logger.log('已更新: ' + filename);
+  } else {
+    folder.createFile(filename, content, mimeType);
+    Logger.log('已创建: ' + filename);
+  }
+}
+
+function _syncBinaryFile(folder, url, filename, mimeType) {
+  var resp = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: true });
+  if (resp.getResponseCode() !== 200) {
+    Logger.log('跳过 ' + filename + ': HTTP ' + resp.getResponseCode());
+    return;
+  }
+  var blob = resp.getBlob().setName(filename).setContentType(mimeType);
+  var existing = folder.getFilesByName(filename);
+  while (existing.hasNext()) {
+    existing.next().setTrashed(true);
+  }
+  folder.createFile(blob);
+  Logger.log('已同步: ' + filename);
 }
 
 function _cleanupSyncTriggers() {

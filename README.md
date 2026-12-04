@@ -79,9 +79,35 @@
 
 ---
 
+### 4. 微信视频号一键发布素材包 & 微信提醒（可选）
+
+每次运行都会自动生成：
+- 高点击率 9:16 封面图 `YYYY-MM-DD-cover.jpg`（大字居中在视频号 6:7 安全区内）
+- 一键复制发布文案与话题标签 `YYYY-MM-DD-wechat-copy.txt`（同时内嵌在日报与邮件中）
+
+如需每晚同步在微信收到提醒（含可直接复制的标题/标签与下载直链），配置以下任意一个 Secret 即可：
+
+| Secret 名称 | 说明 |
+| --- | --- |
+| `SERVERCHAN_SENDKEY` | [Server酱](https://sct.ftqq.com/) SendKey（免费直接推到个人微信） |
+| `WECOM_WEBHOOK_URL` | 企业微信群机器人 Webhook URL |
+
+### 5. YouTube Shorts 官方 API 全自动发布（可选）
+
+支持通过官方 **YouTube Data API v3** 在 GitHub Actions 自动上传每日竖屏短视频为 YouTube Shorts（未配置时自动跳过）：
+
+| Secret 名称 | 必填 | 说明 |
+| --- | --- | --- |
+| `YOUTUBE_CLIENT_ID` | 是 | Google Cloud Console OAuth 2.0 桌面端 Client ID |
+| `YOUTUBE_CLIENT_SECRET` | 是 | 对应的 Client Secret |
+| `YOUTUBE_REFRESH_TOKEN` | 是 | 一次授权换取的长期 Refresh Token（可用 `scripts/get_youtube_token.py` 或 Google OAuth 2.0 Playground 获取） |
+| `YOUTUBE_PRIVACY_STATUS` | 可选 | `public`（默认公开）、`unlisted`（不公开列出）或 `private`（私享，建议首次测试先设 `unlisted`） |
+
+---
+
 ## 手动触发与本地调试
 
-- **在 GitHub 手动测试**：进入仓库 **Actions → Daily Musk & Jensen News → Run workflow**，可一键触发运行（支持勾选跳过邮件或跳过 Google Drive）。
+- **在 GitHub 手动测试**：进入仓库 **Actions → Daily Musk & Jensen News → Run workflow**，可一键触发运行（支持勾选跳过邮件、跳过视频或跳过 YouTube）。
 - **自定义关注源**：直接编辑 [`config/sources.json`](config/sources.json) 增减 RSS 源、关键词或抓取条数。
 - **本地运行测试**：
   ```bash

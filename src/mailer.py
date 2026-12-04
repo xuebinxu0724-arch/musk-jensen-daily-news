@@ -40,6 +40,8 @@ def markdown_to_html(md_text: str) -> str:
     """Convert common Markdown constructs into clean, email-safe HTML."""
     out: list[str] = []
     in_list = False
+    in_code = False
+    code_lines: list[str] = []
 
     def close_list() -> None:
         nonlocal in_list
@@ -49,6 +51,27 @@ def markdown_to_html(md_text: str) -> str:
 
     for raw_line in md_text.splitlines():
         line = raw_line.strip()
+        if line.startswith("```"):
+            close_list()
+            if in_code:
+                escaped_code = html.escape("\n".join(code_lines))
+                out.append(
+                    '<pre style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;'
+                    'padding:14px 16px;white-space:pre-wrap;word-break:break-word;'
+                    'font-family:-apple-system,BlinkMacSystemFont,PingFang SC,sans-serif;'
+                    f'font-size:14px;line-height:1.65;color:#0f172a;">{escaped_code}</pre>'
+                )
+                code_lines = []
+                in_code = False
+            else:
+                in_code = True
+                code_lines = []
+            continue
+
+        if in_code:
+            code_lines.append(raw_line)
+            continue
+
         if not line:
             close_list()
             continue

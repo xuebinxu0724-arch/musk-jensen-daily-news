@@ -741,6 +741,120 @@ def _build_scene_clip(
     )
 
 
+def render_cover_poster(storyboard: VideoStoryboard, output_jpg: Path) -> Path:
+    """Render a high-CTR 1080x1920 vertical cover poster for WeChat Channels & YouTube Shorts.
+
+    Places all primary title typography inside the central 6:7 / 3:4 safe zone (y=520..1400)
+    so it displays cleanly without clipping in WeChat Channels profile grids and feeds.
+    """
+    from PIL import Image, ImageDraw
+
+    font_bold = _find_first_existing(_FONT_BOLD_CANDIDATES)
+    font_reg = _find_first_existing(_FONT_REG_CANDIDATES)
+    if not font_bold or not font_reg:
+        raise RuntimeError("Noto Sans CJK fonts not found. Install 'fonts-noto-cjk'.")
+
+    output_jpg.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="daily_cover_") as tmp_str:
+        bg_path = _resolve_background(
+            storyboard.stories[0].theme if storyboard.stories else "orbital",
+            Path(tmp_str),
+        )
+        base = Image.open(bg_path).convert("RGB").resize((W, H), Image.Resampling.LANCZOS).convert("RGBA")
+
+    # Dark atmospheric vignette strongest around center-bottom for maximum headline punch
+    scrim = _draw_gradient_scrim(top_alpha=170, mid_y=0.16, bottom_alpha=235)
+    canvas = Image.alpha_composite(base, scrim)
+    draw = ImageDraw.Draw(canvas)
+
+    emerald = (118, 185, 0)
+    cyan = (34, 211, 238)
+    gold = (250, 204, 21)
+
+    pub = storyboard.publish_copy
+    headline = (pub.wechat_title if pub else "马斯克 & 黄仁勋动态").strip()
+    subtitle = (pub.wechat_cover_subtitle if pub else f"{storyboard.date_dot} · 每日科技速览").strip()
+
+    # Centered editorial safe-zone card (y=560..1380 -> safely inside 6:7 crop [330..1590])
+    card_x0, card_y0, card_x1, card_y1 = 56, 560, W - 56, 1380
+    draw.rounded_rectangle(
+        [card_x0, card_y0, card_x1, card_y1],
+        radius=42,
+        fill=(9, 15, 28, 205),
+        outline=(*cyan, 150),
+        width=3,
+    )
+
+    # Top date + brand pill inside safe zone
+    f_pill = _load_pil_font(font_bold, 34)
+    pill_txt = f"每日科技简报 · {storyboard.date_dot}"
+    pb = draw.textbbox((0, 0), pill_txt, font=f_pill)
+    pw = pb[2] - pb[0] + 52
+    ph = 66
+    px0 = (W - pw) // 2
+    py0 = card_y0 + 54
+    draw.rounded_rectangle(
+        [px0, py0, px0 + pw, py0 + ph],
+        radius=ph // 2,
+        fill=(18, 30, 52, 235),
+        outline=(*emerald, 220),
+        width=2,
+    )
+    draw.text((px0 + 26, py0 + 12), pill_txt, font=f_pill, fill=(248, 250, 252, 255))
+
+    # Huge punchy cover headline (auto-wrapped to 2 centered lines)
+    f_big = _load_pil_font(font_bold, 92)
+    h_lines = wrap_cjk_text(draw, headline, f_big, max_width=(card_x1 - card_x0 - 88))[:2]
+    y = py0 + 116
+    for idx, line in enumerate(h_lines):
+        lb = draw.textbbox((0, 0), line, font=f_big)
+        lw = lb[2] - lb[0]
+        color = (255, 255, 255, 255) if idx == 0 else (*gold, 255)
+        draw.text(((W - lw) // 2, y), line, font=f_big, fill=color)
+        y += 116
+
+    # Accent bar
+    bar_w = 220
+    draw.rounded_rectangle(
+        [(W - bar_w) // 2, y + 18, (W + bar_w) // 2, y + 30],
+        radius=6,
+        fill=(*emerald, 255),
+    )
+
+    # Subtitle
+    f_sub = _load_pil_font(font_reg, 40)
+    sb = draw.textbbox((0, 0), subtitle, font=f_sub)
+    sw = sb[2] - sb[0]
+    draw.text(((W - sw) // 2, y + 64), subtitle, font=f_sub, fill=(226, 232, 240, 245))
+
+    # 3 Highlight Tags centered near bottom of safe zone
+    tag_colors = [emerald, (56, 189, 248), gold]
+    f_tag = _load_pil_font(font_bold, 30)
+    tag_items: list[tuple[str, int, tuple[int, int, int]]] = []
+    for i, label in enumerate(storyboard.cover_tags[:3]):
+        tb = draw.textbbox((0, 0), label, font=f_tag)
+        tag_items.append((label, tb[2] - tb[0] + 40, tag_colors[i % len(tag_colors)]))
+    total_tw = sum(w for _, w, _ in tag_items) + 18 * max(0, len(tag_items) - 1)
+    tx = max(card_x0 + 30, (W - total_tw) // 2)
+    ty = card_y1 - 122
+    for label, tw, col in tag_items:
+        if tx + tw > card_x1 - 24:
+            break
+        draw.rounded_rectangle(
+            [tx, ty, tx + tw, ty + 64],
+            radius=16,
+            fill=(15, 23, 42, 230),
+            outline=(*col, 210),
+            width=2,
+        )
+        draw.text((tx + 20, ty + 14), label, font=f_tag, fill=(248, 250, 252, 255))
+        tx += tw + 18
+
+    canvas.convert("RGB").save(output_jpg, quality=94)
+    logger.info("Rendered 9:16 cover poster: %s", output_jpg)
+    return output_jpg
+
+
 def render_daily_video(storyboard: VideoStoryboard, output_mp4: Path) -> Path:
     """Render the complete 9:16 voiced daily briefing video to output_mp4."""
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
