@@ -2,7 +2,7 @@ name: Daily Musk & Jensen News
 
 on:
   schedule:
-    # 每天北京时间 21:38（UTC 13:38）
+    # 每天北京时间 21:38（UTC 13:38，备用触发；若当日简报已由 Apps Script 准点生成则自动跳过）
     - cron: '38 13 * * *'
   workflow_dispatch:
     inputs:
@@ -16,7 +16,12 @@ on:
         type: boolean
         default: false
       skip_video:
-        description: '本次运行跳过生成竖屏短视频'
+        description: '本次运行跳过生成竖屏短视频与封面'
+        required: false
+        type: boolean
+        default: false
+      skip_youtube:
+        description: '本次运行跳过自动发布 YouTube Shorts'
         required: false
         type: boolean
         default: false
@@ -52,9 +57,14 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           REPORT_DATE="${INPUT_DATE:-$(TZ=Asia/Shanghai date +%Y-%m-%d)}"
+          BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/daily-videos"
           echo "report_date=${REPORT_DATE}" >> "$GITHUB_OUTPUT"
           echo "video_file=/tmp/video_out/${REPORT_DATE}-daily-briefing.mp4" >> "$GITHUB_OUTPUT"
-          echo "video_url=https://github.com/${GITHUB_REPOSITORY}/releases/download/daily-videos/${REPORT_DATE}-daily-briefing.mp4" >> "$GITHUB_OUTPUT"
+          echo "video_url=${BASE_URL}/${REPORT_DATE}-daily-briefing.mp4" >> "$GITHUB_OUTPUT"
+          echo "cover_file=/tmp/video_out/${REPORT_DATE}-cover.jpg" >> "$GITHUB_OUTPUT"
+          echo "cover_url=${BASE_URL}/${REPORT_DATE}-cover.jpg" >> "$GITHUB_OUTPUT"
+          echo "wechat_copy_file=/tmp/video_out/${REPORT_DATE}-wechat-copy.txt" >> "$GITHUB_OUTPUT"
+          echo "publish_meta_file=/tmp/video_out/${REPORT_DATE}-publish-meta.json" >> "$GITHUB_OUTPUT"
           if [ "$EVENT_NAME" = "schedule" ] && [ -f "reports/${REPORT_DATE}.md" ]; then
             echo "Today's report (reports/${REPORT_DATE}.md) already exists; skipping backup schedule run to avoid duplicate emails."
             echo "skip_all=true" >> "$GITHUB_OUTPUT"
@@ -69,7 +79,7 @@ jobs:
           sudo apt-get install -y -qq ffmpeg fluidsynth fluid-soundfont-gm fonts-noto-cjk
           python -m pip install --quiet pillow edge-tts
 
-      - name: Fetch news, summarize with AI, and render vertical video
+      - name: Fetch news, summarize, render vertical video & cover, publish YouTube Shorts
         id: run_pipeline
         if: ${{ steps.meta.outputs.skip_all != 'true' }}
         continue-on-error: true
@@ -86,39 +96,66 @@ jobs:
           GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
           GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
           GDRIVE_UPLOAD_AS_DOC: ${{ secrets.GDRIVE_UPLOAD_AS_DOC }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          YOUTUBE_PRIVACY_STATUS: ${{ secrets.YOUTUBE_PRIVACY_STATUS }}
           TTS_VOICE: ${{ secrets.TTS_VOICE }}
           TTS_RATE: ${{ secrets.TTS_RATE }}
           REPORT_DATE: ${{ steps.meta.outputs.report_date }}
           VIDEO_FILE: ${{ steps.meta.outputs.video_file }}
           VIDEO_URL: ${{ steps.meta.outputs.video_url }}
+          COVER_FILE: ${{ steps.meta.outputs.cover_file }}
+          COVER_URL: ${{ steps.meta.outputs.cover_url }}
+          WECHAT_COPY_FILE: ${{ steps.meta.outputs.wechat_copy_file }}
+          PUBLISH_META_FILE: ${{ steps.meta.outputs.publish_meta_file }}
           INPUT_SKIP_VIDEO: ${{ inputs.skip_video }}
+          INPUT_SKIP_YOUTUBE: ${{ inputs.skip_youtube }}
           INPUT_SKIP_GDRIVE: ${{ inputs.skip_gdrive }}
         run: |
-          ARGS=(--date "$REPORT_DATE" --skip-email)
+          ARGS=(--date "$REPORT_DATE" --skip-email --skip-wechat-notify)
           if [ "$INPUT_SKIP_GDRIVE" = "true" ]; then
             ARGS+=(--skip-gdrive)
           fi
+          if [ "$INPUT_SKIP_YOUTUBE" = "true" ]; then
+            ARGS+=(--skip-youtube)
+          fi
           if [ "$INPUT_SKIP_VIDEO" != "true" ]; then
-            ARGS+=(--video-out "$VIDEO_FILE" --video-url "$VIDEO_URL")
+            ARGS+=(
+              --video-out "$VIDEO_FILE"
+              --video-url "$VIDEO_URL"
+              --cover-out "$COVER_FILE"
+              --cover-url "$COVER_URL"
+              --wechat-copy-out "$WECHAT_COPY_FILE"
+              --publish-meta-out "$PUBLISH_META_FILE"
+            )
           fi
           python -m src.main "${ARGS[@]}"
 
-      - name: Publish daily vertical video to GitHub Release
+      - name: Publish daily video, cover poster, and WeChat copy to GitHub Release
         if: ${{ !cancelled() && steps.meta.outputs.skip_all != 'true' && inputs.skip_video != true }}
         env:
           GH_TOKEN: ${{ github.token }}
           VIDEO_FILE: ${{ steps.meta.outputs.video_file }}
+          COVER_FILE: ${{ steps.meta.outputs.cover_file }}
+          WECHAT_COPY_FILE: ${{ steps.meta.outputs.wechat_copy_file }}
         run: |
-          if [ ! -f "$VIDEO_FILE" ]; then
-            echo "Video file not generated; skipping Release upload."
+          ASSETS=()
+          for f in "$VIDEO_FILE" "$COVER_FILE" "$WECHAT_COPY_FILE"; do
+            if [ -f "$f" ]; then
+              ASSETS+=("$f")
+            fi
+          done
+          if [ "${#ASSETS[@]}" -eq 0 ]; then
+            echo "No media assets generated; skipping Release upload."
             exit 0
           fi
           if ! gh release view daily-videos >/dev/null 2>&1; then
             gh release create daily-videos \
               --title "每日竖屏新闻短视频归档" \
-              --notes "自动存放每日生成的 9:16 配音+同步字幕竖屏科技简报 MP4，供邮件直链观看及 Google Apps Script 自动同步至 Google Drive。"
+              --notes "自动存放每日生成的 9:16 配音+同步字幕竖屏科技简报 MP4、视频号高清封面 JPG 及发布文案 TXT。"
           fi
-          gh release upload daily-videos "$VIDEO_FILE" --clobber
+          gh release upload daily-videos "${ASSETS[@]}" --clobber
 
       - name: Commit and push Markdown report
         if: ${{ !cancelled() && steps.meta.outputs.skip_all != 'true' }}
@@ -136,8 +173,8 @@ jobs:
             git push
           fi
 
-      - name: Send daily report email (with live video link)
-        if: ${{ !cancelled() && steps.meta.outputs.skip_all != 'true' && inputs.skip_email != true }}
+      - name: Send daily report email and WeChat publish reminder
+        if: ${{ !cancelled() && steps.meta.outputs.skip_all != 'true' }}
         env:
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
@@ -145,13 +182,18 @@ jobs:
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           EMAIL_TO: ${{ secrets.EMAIL_TO }}
           EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
+          WECOM_WEBHOOK_URL: ${{ secrets.WECOM_WEBHOOK_URL }}
           REPORT_DATE: ${{ steps.meta.outputs.report_date }}
+          PUBLISH_META_FILE: ${{ steps.meta.outputs.publish_meta_file }}
+          INPUT_SKIP_EMAIL: ${{ inputs.skip_email }}
         run: |
           REPORT_PATH="reports/${REPORT_DATE}.md"
-          if [ -f "$REPORT_PATH" ]; then
+          if [ "$INPUT_SKIP_EMAIL" != "true" ] && [ -f "$REPORT_PATH" ]; then
             python -m src.main --send-email-only "$REPORT_PATH" --date "$REPORT_DATE"
-          else
-            echo "Report file $REPORT_PATH missing; skipping email."
+          fi
+          if [ -f "$PUBLISH_META_FILE" ]; then
+            python -m src.main --send-wechat-only "$PUBLISH_META_FILE" --date "$REPORT_DATE"
           fi
 
       - name: Fail job if pipeline reported an error

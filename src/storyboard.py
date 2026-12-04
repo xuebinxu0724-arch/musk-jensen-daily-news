@@ -1,4 +1,4 @@
-"""Generate a 5-scene vertical short-video storyboard from the daily news report."""
+"""Generate a 5-scene vertical short-video storyboard plus WeChat Channels & YouTube Shorts publish copy."""
 
 from __future__ import annotations
 
@@ -30,6 +30,33 @@ class StorySlide:
 
 
 @dataclass
+class PublishCopy:
+    wechat_title: str
+    wechat_cover_subtitle: str
+    wechat_description: str
+    youtube_title: str
+    youtube_description: str
+    youtube_tags: list[str] = field(default_factory=list)
+
+    def format_wechat_text_file(self, report_date: str, video_url: str = "", cover_url: str = "") -> str:
+        lines = [
+            f"=== 微信视频号一键发布素材（{report_date}） ===",
+            "",
+            "【短标题 / 封面大字】",
+            self.wechat_title,
+            "",
+            "【正文描述 + 话题标签（直接全选复制粘贴到视频号发布框）】",
+            self.wechat_description,
+            "",
+        ]
+        if video_url:
+            lines.extend(["【今日 MP4 视频直链】", video_url, ""])
+        if cover_url:
+            lines.extend(["【今日 9:16 封面图直链】", cover_url, ""])
+        return "\n".join(lines).strip() + "\n"
+
+
+@dataclass
 class VideoStoryboard:
     report_date: str
     date_dot: str
@@ -40,6 +67,7 @@ class VideoStoryboard:
     outro_headline: str = "AI 算力与产业前沿"
     outro_quote: str = ""
     outro_narration: list[str] = field(default_factory=list)
+    publish_copy: PublishCopy | None = None
 
 
 _STORY_ACCENTS: list[tuple[int, int, int]] = [
@@ -52,12 +80,12 @@ _DEFAULT_THEMES = ["orbital", "robotics", "datacenter"]
 
 
 def _build_storyboard_prompt(report_date: str, summary_md: str) -> str:
-    return f"""你是顶级科技短视频编导。请把下面 {report_date} 的《马斯克 & 黄仁勋每日动态简报》改写为一条 **5 分镜竖屏口播短视频脚本**，严格只输出合法 JSON（不要 Markdown 代码块，不要任何多余解释）。
+    return f"""你是顶级科技短视频编导兼新媒体运营专家。请把下面 {report_date} 的《马斯克 & 黄仁勋每日动态简报》改写为一条 **5 分镜竖屏口播短视频脚本**，并同时生成可直接发布的 **微信视频号** 与 **YouTube Shorts** 标题、简介与话题标签。严格只输出合法 JSON（不要 Markdown 代码块，不要多余解释）。
 
 JSON 格式要求：
 {{
   "cover_tags": ["01 四个字标签", "02 四个字标签", "03 四个字标签"],
-  "cover_narration": ["12月1日科技简报", "30秒速览马斯克与黄仁勋最新动态"],
+  "cover_narration": ["12月4日科技简报", "30秒速览马斯克与黄仁勋最新动态"],
   "stories": [
     {{
       "badge": "01 · 四个字主题",
@@ -79,14 +107,23 @@ JSON 格式要求：
     "总结句第一句(<=20字)",
     "总结句第二句(<=20字)",
     "每天晚间，简报自动送达"
-  ]
+  ],
+  "publish": {{
+    "wechat_title": "吸睛短标题(10-16字，适合做视频号封面大字)",
+    "wechat_cover_subtitle": "封面副标题(10-16字，点明马斯克与黄仁勋今日看点)",
+    "wechat_description": "适合微信视频号的发布文案(50-90字，结尾附5个热门话题标签如 #马斯克 #黄仁勋 #英伟达 #SpaceX #AI前沿)",
+    "youtube_title": "YouTube Shorts 吸睛标题(30-75字，中英关键词结合，结尾必须包含 #Shorts)",
+    "youtube_description": "YouTube Shorts 简介(3条要点总结 + #Shorts #ElonMusk #JensenHuang #NVIDIA #SpaceX #AI)",
+    "youtube_tags": ["马斯克", "黄仁勋", "英伟达", "特斯拉", "SpaceX", "Elon Musk", "Jensen Huang", "NVIDIA", "AI", "Shorts"]
+  }}
 }}
 
 严格约束：
 1. stories 必须恰好包含 **3 条**（覆盖今日最重磅的马斯克/SpaceX/Tesla 与 黄仁勋/NVIDIA 动态）。
 2. theme 只能从 "orbital"（太空/SpaceX/算力上星）、"robotics"（特斯拉/机器人/汽车/马斯克）、"datacenter"（英伟达/芯片/AI基建/听证会）中选择，尽量 3 条不重复。
 3. **每一条 narration_lines（用于同步单行字幕与语音播报）必须控制在 6~20 个字以内**，口语化自然顺口，不要带括号或链接。
-4. cover_narration 里的日期请使用 {report_date} 对应的中文月日（如“12月1日科技简报”）。
+4. cover_narration 里的日期请使用 {report_date} 对应的中文月日（如“12月4日科技简报”）。
+5. publish.youtube_title 必须以 `#Shorts` 结尾且不超过 95 字符。
 
 以下是今日简报正文：
 {summary_md[:4500]}
@@ -121,6 +158,81 @@ def _cn_month_day(report_date: str) -> str:
     if not m:
         return report_date
     return f"{int(m.group(2))}月{int(m.group(3))}日"
+
+
+def _build_default_publish_copy(
+    report_date: str,
+    stories: list[StorySlide],
+) -> PublishCopy:
+    cn_md = _cn_month_day(report_date)
+    h1 = "".join(stories[0].title_lines) if stories else "马斯克与黄仁勋最新动态"
+    h2 = "".join(stories[1].title_lines) if len(stories) > 1 else "SpaceX 与 Tesla 进展"
+    h3 = "".join(stories[2].title_lines) if len(stories) > 2 else "英伟达 AI 算力动态"
+
+    wechat_title = h1[:16]
+    wechat_cover_subtitle = f"{cn_md} · 马斯克 & 黄仁勋速览"
+    wechat_description = (
+        f"【{cn_md}科技简报】45秒速览今日全球科技核心动态：\n"
+        f"1️⃣ {h1}\n2️⃣ {h2}\n3️⃣ {h3}\n"
+        "#马斯克 #黄仁勋 #英伟达 #特斯拉 #SpaceX #AI前沿"
+    )
+    yt_title = f"{cn_md}科技简报：{h1[:42]} | 马斯克 & 黄仁勋 #Shorts"
+    yt_desc = (
+        f"{report_date} 马斯克 & 黄仁勋每日科技动态简报（AI 语音播报 + 同步字幕）：\n"
+        f"• {h1}\n• {h2}\n• {h3}\n\n"
+        "#Shorts #马斯克 #黄仁勋 #ElonMusk #JensenHuang #NVIDIA #Tesla #SpaceX #AI"
+    )
+    yt_tags = [
+        "马斯克", "黄仁勋", "英伟达", "特斯拉", "SpaceX",
+        "Elon Musk", "Jensen Huang", "NVIDIA", "Tesla", "AI", "Shorts",
+    ]
+    return PublishCopy(
+        wechat_title=wechat_title,
+        wechat_cover_subtitle=wechat_cover_subtitle,
+        wechat_description=wechat_description,
+        youtube_title=yt_title[:95],
+        youtube_description=yt_desc,
+        youtube_tags=yt_tags,
+    )
+
+
+def _parse_publish_copy(
+    pub_raw: dict[str, Any] | None,
+    report_date: str,
+    stories: list[StorySlide],
+) -> PublishCopy:
+    default = _build_default_publish_copy(report_date, stories)
+    if not isinstance(pub_raw, dict):
+        return default
+
+    wechat_title = str(pub_raw.get("wechat_title") or default.wechat_title).strip()[:18]
+    wechat_sub = str(pub_raw.get("wechat_cover_subtitle") or default.wechat_cover_subtitle).strip()[:22]
+    wechat_desc = str(pub_raw.get("wechat_description") or default.wechat_description).strip()[:500]
+    if "#" not in wechat_desc:
+        wechat_desc += "\n#马斯克 #黄仁勋 #英伟达 #SpaceX #AI前沿"
+
+    yt_title = str(pub_raw.get("youtube_title") or default.youtube_title).strip()
+    if "#shorts" not in yt_title.lower():
+        yt_title = f"{yt_title[:86]} #Shorts"
+    yt_title = yt_title[:98]
+
+    yt_desc = str(pub_raw.get("youtube_description") or default.youtube_description).strip()[:2000]
+    if "#shorts" not in yt_desc.lower():
+        yt_desc += "\n\n#Shorts #ElonMusk #JensenHuang #NVIDIA #SpaceX #AI"
+
+    raw_tags = pub_raw.get("youtube_tags") or default.youtube_tags
+    yt_tags = [str(t).strip().lstrip("#")[:30] for t in raw_tags if str(t).strip()][:15]
+    if not yt_tags:
+        yt_tags = default.youtube_tags
+
+    return PublishCopy(
+        wechat_title=wechat_title,
+        wechat_cover_subtitle=wechat_sub,
+        wechat_description=wechat_desc,
+        youtube_title=yt_title,
+        youtube_description=yt_desc,
+        youtube_tags=yt_tags,
+    )
 
 
 def _parse_storyboard_dict(
@@ -194,6 +306,8 @@ def _parse_storyboard_dict(
         ["以上就是今日马斯克与黄仁勋核心动态", "每天晚间，简报自动送达"],
     )
 
+    publish_copy = _parse_publish_copy(data.get("publish"), report_date, stories)
+
     return VideoStoryboard(
         report_date=report_date,
         date_dot=date_dot,
@@ -204,6 +318,7 @@ def _parse_storyboard_dict(
         outro_headline=outro_headline,
         outro_quote=outro_quote,
         outro_narration=outro_narration,
+        publish_copy=publish_copy,
     )
 
 
@@ -247,7 +362,7 @@ def build_fallback_storyboard(
             footer=f"来源：{m2_s} · 每日科技简报",
             theme="robotics",
             accent_rgb=_STORY_ACCENTS[1],
-            narration_lines=["第二条，特斯拉与AI布局", "自动驾控与智能算力基础设施持续推进"],
+            narration_lines=["第二条，特斯拉与AI布局", "自动驾驶与智能算力基础设施持续推进"],
         ),
         StorySlide(
             badge="03 · 黄仁勋 & 英伟达",
@@ -274,6 +389,7 @@ def build_fallback_storyboard(
             "持续追踪马斯克与黄仁勋及其核心企业的一线变化。"
         ),
         outro_narration=["以上就是今日核心科技简报", "每天晚间，简报自动送达"],
+        publish_copy=_build_default_publish_copy(report_date, stories),
     )
 
 
@@ -283,7 +399,7 @@ def generate_storyboard(
     news_by_category: dict[str, list[NewsItem]],
     config: AppConfig,
 ) -> VideoStoryboard:
-    """Ask the configured AI model for a crisp 5-scene storyboard, falling back cleanly."""
+    """Ask the configured AI model for a crisp 5-scene storyboard + publish copy."""
     total_items = sum(len(v) for v in news_by_category.values())
     provider, model = resolve_ai_provider(config)
 
@@ -299,7 +415,7 @@ def generate_storyboard(
                 primary_model=model,
                 allow_fallback=not bool(config.ai_model),
             )
-            logger.info("Generated video storyboard via Gemini (%s).", used)
+            logger.info("Generated video storyboard + publish copy via Gemini (%s).", used)
         else:
             raw = call_openai(
                 prompt,
@@ -307,7 +423,7 @@ def generate_storyboard(
                 config.openai_base_url,
                 model,
             )
-            logger.info("Generated video storyboard via OpenAI (%s).", model)
+            logger.info("Generated video storyboard + publish copy via OpenAI (%s).", model)
         parsed = _extract_json_object(raw)
         return _parse_storyboard_dict(parsed, report_date=report_date, total_items=total_items)
     except Exception as exc:  # noqa: BLE001

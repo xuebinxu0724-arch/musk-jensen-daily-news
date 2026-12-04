@@ -61,6 +61,16 @@ class AppConfig:
     gdrive_refresh_token: str
     gdrive_upload_as_doc: bool
 
+    # YouTube Shorts settings (official YouTube Data API v3 OAuth2)
+    youtube_client_id: str = ""
+    youtube_client_secret: str = ""
+    youtube_refresh_token: str = ""
+    youtube_privacy_status: str = "public"
+
+    # Optional WeChat push reminders (ServerChan / WeCom bot)
+    serverchan_sendkey: str = ""
+    wecom_webhook_url: str = ""
+
     @property
     def tz(self) -> timezone:
         return timezone(timedelta(hours=self.timezone_offset_hours))
@@ -106,6 +116,10 @@ def load_config(sources_path: Path | None = None) -> AppConfig:
     except ValueError:
         smtp_port = 465
 
+    yt_privacy = _env("YOUTUBE_PRIVACY_STATUS", "public").lower()
+    if yt_privacy not in {"public", "unlisted", "private"}:
+        yt_privacy = "public"
+
     return AppConfig(
         timezone_offset_hours=int(raw.get("timezone_offset_hours", 8)),
         lookback_hours=int(raw.get("lookback_hours", 36)),
@@ -130,4 +144,10 @@ def load_config(sources_path: Path | None = None) -> AppConfig:
         gdrive_client_secret=_env("GDRIVE_CLIENT_SECRET"),
         gdrive_refresh_token=_env("GDRIVE_REFRESH_TOKEN"),
         gdrive_upload_as_doc=_parse_bool(_env("GDRIVE_UPLOAD_AS_DOC"), default=False),
+        youtube_client_id=_env("YOUTUBE_CLIENT_ID"),
+        youtube_client_secret=_env("YOUTUBE_CLIENT_SECRET"),
+        youtube_refresh_token=_env("YOUTUBE_REFRESH_TOKEN"),
+        youtube_privacy_status=yt_privacy,
+        serverchan_sendkey=_env("SERVERCHAN_SENDKEY"),
+        wecom_webhook_url=_env("WECOM_WEBHOOK_URL"),
     )
