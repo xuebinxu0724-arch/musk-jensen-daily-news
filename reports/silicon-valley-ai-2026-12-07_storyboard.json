@@ -1,0 +1,156 @@
+{
+  "brand": "硅谷 AI 前沿快报",
+  "date_label": "2026 · 12 · 07",
+  "scenes": [
+    {
+      "layout": "split_vs",
+      "kicker": "SILICON VALLEY BREAKING",
+      "title_html": "今天撕开 AI 的<span style=\"color:#38bdf8\">真实底牌</span>",
+      "color": [255, 46, 76],
+      "source": "硅谷 AI 前沿情报 | 2026.12.07",
+      "flash": false,
+      "pre_pause": 0.12,
+      "data": {
+        "left_label": "发现互联网加密弱点",
+        "left_value": "NSA 叫停",
+        "left_sub": "美三大前沿实验室暂停",
+        "right_label": "独立从零训大模型",
+        "right_value": "3.4%",
+        "right_sub": "Meta 464 次实测最高分"
+      },
+      "lines": [
+        {"spoken": "一边惊动美国国安局紧急叫停研究，", "html": "一边惊动<span class=\"kw-red\">美国国安局</span>紧急叫停研究，"},
+        {"spoken": "一边独立干活达标率却只有百分之三点四！", "html": "一边独立干活达标率却只有 <span class=\"kw-gold\">3.4%</span>！"},
+        {"spoken": "今天硅谷两条重磅消息，直接撕开大模型真实底牌。", "html": "今天硅谷两条重磅，撕开大模型<span class=\"kw-cyan\">真实底牌</span>。"}
+      ]
+    },
+    {
+      "layout": "headline_cards",
+      "kicker": "SECURITY ALERT · 密码学震动",
+      "title_html": "未发布模型找出<span style=\"color:#ff4d6d\">加密数学弱点</span>",
+      "color": [255, 46, 76],
+      "source": "来源：OpenAI & Anthropic 联合声明 (12.05) / Reuters (12.06–07)",
+      "flash": false,
+      "pre_pause": 0.2,
+      "data": {
+        "cards": [
+          {"tag": "OPENAI × ANTHROPIC 联合证实", "body": "未发布模型在内测中独立发现部分互联网加密的底层数学弱点"},
+          {"tag": "REUTERS · 路透社披露", "body": "美国国安局（NSA）酝酿严管，Google、OpenAI、Anthropic 暂停密码研究"}
+        ]
+      },
+      "lines": [
+        {"spoken": "OpenAI和Anthropic刚联合证实，", "html": "OpenAI 和 Anthropic 刚联合证实，"},
+        {"spoken": "未发布新模型在内测中找出互联网加密数学弱点。", "html": "未发布模型内测找出互联网加密<span class=\"kw-red\">底层数学弱点</span>。"},
+        {"spoken": "路透社披露美国国安局已介入，三大巨头暂停研究。", "html": "路透社披露 <span class=\"kw-red\">NSA 介入</span>，三大巨头暂停相关研究。"}
+      ]
+    },
+    {
+      "layout": "stat_hero",
+      "kicker": "POST-QUANTUM · 换装防量子新锁",
+      "title_html": "先别慌：<span style=\"color:#34f5c5\">暂无即时公众威胁</span>",
+      "color": [0, 240, 181],
+      "source": "来源：OpenAI & Anthropic 官方声明 / NIST PQC 标准指引",
+      "flash": false,
+      "pre_pause": 0.22,
+      "data": {
+        "stat_label": "后量子加密迁移大幅提前至",
+        "stat_value": "2027 上半年",
+        "stat_sub": "OpenAI & Anthropic 加速系统换锁",
+        "bullets": [
+          "✓ 官方明确：个人银行密码并未裸奔",
+          "✓ NIST 新一代防量子加密标准完好无损"
+        ]
+      },
+      "lines": [
+        {"spoken": "先别慌，官方明确目前没有即时公众威胁，", "html": "先别慌，官方明确<span class=\"kw-green\">暂无即时公众威胁</span>，"},
+        {"spoken": "新一代防量子国家标准也完好无损。", "html": "NIST <span class=\"kw-green\">防量子加密标准</span>也完好无损。"},
+        {"spoken": "但这就像旧门锁现出暗门，两家巨头把换锁提前到明年上半年。", "html": "但如同旧锁现暗门，换锁已提前至 <span class=\"kw-gold\">2027 上半年</span>。"}
+      ]
+    },
+    {
+      "layout": "stat_hero",
+      "kicker": "SYMBOLIC MATH · 规则闭环主场",
+      "title_html": "DeepMind <span style=\"color:#38bdf8\">Formal Papers</span>",
+      "color": [56, 189, 248],
+      "source": "来源：Google DeepMind Formal Papers GitHub / MLQ.ai (12.06)",
+      "flash": false,
+      "pre_pause": 0.2,
+      "data": {
+        "stat_label": "GEMINI 4 自主形式化数学论文",
+        "stat_value": "25,000+ 篇",
+        "stat_sub": "全自动转译为 Lean 4 机器可验证代码",
+        "bullets": [
+          "✓ 0 sorry 占位符 · 全部通过 Lean 4 内核检验",
+          "✓ 规则严密的纯数学与密码学 = AI 绝对主场"
+        ]
+      },
+      "lines": [
+        {"spoken": "为什么AI在数学和密码学突然开挂？", "html": "为什么 AI 在数学和密码学突然开挂？"},
+        {"spoken": "DeepMind刚用Gemini 4自动把两万五千篇论文，", "html": "DeepMind 刚用 <span class=\"kw-cyan\">Gemini 4</span> 把 <span class=\"kw-gold\">2.5 万+ 篇</span>论文，"},
+        {"spoken": "转成了计算机能验算的Lean 4代码，有裁判就是AI主场。", "html": "转成机器可验算的 Lean 4 代码，有裁判就是 AI 主场。"}
+      ]
+    },
+    {
+      "layout": "benchmark_bar",
+      "kicker": "REALITY CHECK · 画风瞬间反转",
+      "title_html": "Meta 开源实测 <span style=\"color:#fb923c\">Mini-Frontier-Lab</span>",
+      "color": [251, 146, 60],
+      "source": "来源：Meta FAIR Mini-Frontier-Lab 开源基准 (2026.12.07)",
+      "flash": true,
+      "pre_pause": 0.32,
+      "data": {
+        "bar_label": "最强 Claude Fable 5.2 端到端达标率",
+        "bar_value": "3.4%",
+        "percent": 3.4,
+        "bar_note": "29 项大模型研发任务 · 464 次实测仅 5 次完全达标",
+        "cards": [
+          {"label": "54 小时全链路从零训练测试", "title": "2,055 项实用终端任务解决数", "value": "0"}
+        ]
+      },
+      "lines": [
+        {"spoken": "可离开纯数学考场，画风瞬间反转。", "html": "可离开纯数学考场，<span class=\"kw-gold\">画风瞬间反转</span>。"},
+        {"spoken": "Meta今天开源大模型自主研发测试，让AI从零训模型。", "html": "Meta 开源大模型自主研发测试，让 AI 从零训模型。"},
+        {"spoken": "四百六十四次实测，最强的Claude Fable五点二达标率仅百分之三点四！", "html": "464 次实测，最强模型端到端达标率仅 <span class=\"kw-red\">3.4%</span>！"},
+        {"spoken": "给足五十四小时训出的小模型，实用任务解决数更是零。", "html": "给足 54 小时训出模型，实用任务解决数更是 <span class=\"kw-red\">0</span>。"}
+      ]
+    },
+    {
+      "layout": "headline_cards",
+      "kicker": "KEY TAKEAWAYS · 今日硬核真相",
+      "title_html": "极度偏科的<span style=\"color:#38bdf8\">符号推理天才</span>",
+      "color": [56, 189, 248],
+      "source": "硅谷 AI 产业观察 | 2026.12.07",
+      "flash": false,
+      "pre_pause": 0.2,
+      "data": {
+        "cards": [
+          {"tag": "01 · 给安全与基建团队", "body": "尽早排期升级后量子加密协议（PQC）"},
+          {"tag": "02 · 给业务与研发团队", "body": "别被“AI 自己造自己”的短期焦虑带偏节奏"}
+        ]
+      },
+      "lines": [
+        {"spoken": "今天最硬核的真相就是：AI是偏科的符号推理天才，", "html": "真相：AI 是极度偏科的<span class=\"kw-cyan\">符号推理天才</span>，"},
+        {"spoken": "远没到自己造自己、全面接管工程的阶段。", "html": "远没到自己造自己、接管复杂工程的阶段。"},
+        {"spoken": "安全团队早做后量子升级，业务团队别被焦虑带偏节奏。", "html": "安全团队早做<span class=\"kw-green\">后量子升级</span>，业务别被焦虑带偏。"}
+      ]
+    },
+    {
+      "layout": "poll_cta",
+      "kicker": "INTERACTIVE POLL · 你怎么看？",
+      "title_html": "AI 会先做到哪一步？",
+      "color": [0, 240, 181],
+      "source": "关注获取每晚 22:30 硅谷 AI 硬核情报",
+      "flash": false,
+      "pre_pause": 0.2,
+      "data": {
+        "option_a": "先彻底攻破现有旧加密体系",
+        "option_b": "先学会独立研发下一代大模型",
+        "cta": "评论区留下 A 或 B 👇 · 明晚 22:30 继续盯紧硅谷"
+      },
+      "lines": [
+        {"spoken": "你觉得AI会先彻底攻破旧加密，还是先学会独立造大模型？", "html": "你觉得 AI 会先<span class=\"kw-red\">破旧加密</span>，还是先<span class=\"kw-cyan\">独立造大模型</span>？"},
+        {"spoken": "评论区留下你的判断，明晚继续盯紧硅谷一线。", "html": "评论区留下判断，明晚 22:30 继续盯紧硅谷一线。"}
+      ]
+    }
+  ]
+}
