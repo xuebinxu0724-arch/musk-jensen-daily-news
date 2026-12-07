@@ -1,0 +1,145 @@
+name: Daily Silicon Valley AI Video & YouTube Shorts
+
+on:
+  schedule:
+    # 每天北京时间 22:30（UTC 14:30）自动全流程运行
+    - cron: '30 14 * * *'
+  workflow_dispatch:
+    inputs:
+      report_date:
+        description: '覆盖日期（YYYY-MM-DD，默认北京时间今天）'
+        required: false
+        default: ''
+      skip_youtube:
+        description: '跳过自动发布 YouTube'
+        required: false
+        type: boolean
+        default: false
+      privacy_status:
+        description: '可选覆盖 YouTube 隐私设置（public / unlisted / private）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: silicon-valley-ai-daily-pipeline
+  cancel-in-progress: false
+
+jobs:
+  daily-ai-video-and-youtube:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Resolve Beijing report date and output paths
+        id: meta
+        env:
+          INPUT_DATE: ${{ inputs.report_date }}
+        run: |
+          REPORT_DATE="${INPUT_DATE:-$(TZ=Asia/Shanghai date +%Y-%m-%d)}"
+          mkdir -p /tmp/sv_ai_out
+          echo "report_date=${REPORT_DATE}" >> "$GITHUB_OUTPUT"
+          echo "report_file=reports/silicon-valley-ai-${REPORT_DATE}.md" >> "$GITHUB_OUTPUT"
+          echo "storyboard_file=/tmp/sv_ai_out/silicon_valley_ai_daily_${REPORT_DATE}_storyboard.json" >> "$GITHUB_OUTPUT"
+          echo "meta_file=/tmp/sv_ai_out/silicon_valley_ai_daily_${REPORT_DATE}_meta.json" >> "$GITHUB_OUTPUT"
+          echo "video_file=/tmp/sv_ai_out/silicon_valley_ai_daily_${REPORT_DATE}.mp4" >> "$GITHUB_OUTPUT"
+          echo "cover_file=/tmp/sv_ai_out/silicon_valley_ai_daily_${REPORT_DATE}_cover.jpg" >> "$GITHUB_OUTPUT"
+
+      - name: Install ffmpeg, CJK fonts, Playwright, edge-tts, and numpy
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-noto-cjk
+          python -m pip install --quiet edge-tts numpy playwright
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1; then
+            playwright install chromium
+          fi
+
+      - name: Generate daily AI briefing, storyboard JSON, and YouTube metadata
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          REPORT_DATE: ${{ steps.meta.outputs.report_date }}
+          REPORT_FILE: ${{ steps.meta.outputs.report_file }}
+          STORYBOARD_FILE: ${{ steps.meta.outputs.storyboard_file }}
+          META_FILE: ${{ steps.meta.outputs.meta_file }}
+        run: |
+          REUSE_SB="reports/silicon-valley-ai-${REPORT_DATE}_storyboard.json"
+          REUSE_META="reports/silicon-valley-ai-${REPORT_DATE}_meta.json"
+          python3 scripts/silicon_valley_ai_pipeline.py \
+            --date "$REPORT_DATE" \
+            --report-out "$REPORT_FILE" \
+            --storyboard-out "$STORYBOARD_FILE" \
+            --meta-out "$META_FILE" \
+            --reuse-storyboard "$REUSE_SB" \
+            --reuse-meta "$REUSE_META"
+
+      - name: Render 1080x1920 vertical video and cover image
+        env:
+          STORYBOARD_FILE: ${{ steps.meta.outputs.storyboard_file }}
+          VIDEO_FILE: ${{ steps.meta.outputs.video_file }}
+          COVER_FILE: ${{ steps.meta.outputs.cover_file }}
+        run: |
+          python3 scripts/silicon_valley_ai_video_builder.py \
+            --storyboard "$STORYBOARD_FILE" \
+            --out-mp4 "$VIDEO_FILE" \
+            --out-cover "$COVER_FILE" \
+            --fps 30 \
+            --voice zh-CN-YunjianNeural \
+            --rate "+14%" \
+            --workers 4
+          ffprobe -v error -show_entries format=duration,size -of compact "$VIDEO_FILE"
+
+      - name: Upload video, cover, and metadata to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VIDEO_FILE: ${{ steps.meta.outputs.video_file }}
+          COVER_FILE: ${{ steps.meta.outputs.cover_file }}
+          META_FILE: ${{ steps.meta.outputs.meta_file }}
+        run: |
+          if ! gh release view silicon-valley-ai-daily >/dev/null 2>&1; then
+            gh release create silicon-valley-ai-daily \
+              --title "硅谷 AI 前沿每日短视频归档" \
+              --notes "每天北京时间 22:30 自动生成并归档的硅谷 AI 前沿 9:16 竖屏高清短视频、封面图及发布元数据。"
+          fi
+          gh release upload silicon-valley-ai-daily "$VIDEO_FILE" "$COVER_FILE" "$META_FILE" --clobber
+
+      - name: Publish automatically to YouTube Shorts
+        if: ${{ inputs.skip_youtube != true }}
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          YOUTUBE_PRIVACY_STATUS: ${{ secrets.YOUTUBE_PRIVACY_STATUS }}
+          VIDEO_FILE: ${{ steps.meta.outputs.video_file }}
+          COVER_FILE: ${{ steps.meta.outputs.cover_file }}
+          META_FILE: ${{ steps.meta.outputs.meta_file }}
+          INPUT_PRIVACY: ${{ inputs.privacy_status }}
+        run: |
+          ARGS=(--video "$VIDEO_FILE" --meta "$META_FILE" --cover "$COVER_FILE")
+          if [ -n "$INPUT_PRIVACY" ]; then
+            ARGS+=(--privacy "$INPUT_PRIVACY")
+          fi
+          python3 scripts/publish_youtube_from_release.py "${ARGS[@]}"
+
+      - name: Commit and push daily Silicon Valley AI Markdown report
+        env:
+          REPORT_DATE: ${{ steps.meta.outputs.report_date }}
+          REPORT_FILE: ${{ steps.meta.outputs.report_file }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$REPORT_FILE"
+          if git diff --cached --quiet; then
+            echo "No new report changes to commit."
+          else
+            git commit -m "chore(silicon-valley-ai): add daily briefing for ${REPORT_DATE}"
+            git pull --rebase origin main
+            git push
+          fi

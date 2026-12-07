@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+"""Automated daily Silicon Valley AI LLM research, briefing, and 60-90s video storyboard generator.
+
+Fetches past-24h US frontier AI news via RSS feeds + Gemini API (with Google Search grounding
+and automatic model fallback), then writes:
+  1. Markdown daily briefing (`--report-out`)
+  2. Structured 60-90s vertical video storyboard JSON (`--storyboard-out`)
+  3. YouTube Shorts metadata JSON (`--meta-out`)
+
+Pure Python 3 stdlib (zero external pip dependencies).
+"""
+
+from __future__ import annotations
+
+import argparse
+import email.utils
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+TZ_SHANGHAI = timezone(timedelta(hours=8))
+
+RSS_QUERIES = [
+    ("OpenAI / Anthropic", "https://news.google.com/rss/search?q=(OpenAI+OR+Anthropic+OR+Claude+OR+GPT)+AI+when:2d&hl=en-US&gl=US&ceid=US:en"),
+    ("Google DeepMind / Gemini", "https://news.google.com/rss/search?q=(DeepMind+OR+Gemini+OR+\"Google+AI\")+model+when:2d&hl=en-US&gl=US&ceid=US:en"),
+    ("Meta / Microsoft / xAI", "https://news.google.com/rss/search?q=(Meta+AI+OR+Llama+OR+Muse+OR+Microsoft+Copilot+OR+xAI+OR+Grok)+when:2d&hl=en-US&gl=US&ceid=US:en"),
+    ("NVIDIA / AI Ecosystem", "https://news.google.com/rss/search?q=(NVIDIA+OR+Perplexity+OR+Mistral+OR+\"Hugging+Face\"+OR+Groq)+AI+when:2d&hl=en-US&gl=US&ceid=US:en"),
+]
+
+
+def fetch_rss_items(lookback_hours: int = 48, max_per_feed: int = 8) -> list[dict]:
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
+    seen: set[str] = set()
+    items: list[dict] = []
+
+    for group, url in RSS_QUERIES:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; SiliconValleyAIBot/1.0)"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                xml_bytes = resp.read()
+            root = ET.fromstring(xml_bytes)
+        except Exception as exc:
+            print(f"Warning: RSS fetch failed for {group}: {exc}", file=sys.stderr)
+            continue
+
+        count = 0
+        for item in root.findall(".//item"):
+            title = (item.findtext("title") or "").strip()
+            link = (item.findtext("link") or "").strip()
+            pub_raw = (item.findtext("pubDate") or "").strip()
+            source = (item.findtext("source") or group).strip()
+            if not title or not link:
+                continue
+            key = re.sub(r"\W+", "", title.lower())[:50]
+            if key in seen:
+                continue
+            pub_dt = None
+            if pub_raw:
+                try:
+                    pub_dt = email.utils.parsedate_to_datetime(pub_raw)
+                    if pub_dt.tzinfo is None:
+                        pub_dt = pub_dt.replace(tzinfo=timezone.utc)
+                except Exception:
+                    pub_dt = None
+            if pub_dt and pub_dt < cutoff:
+                continue
+            seen.add(key)
+            items.append({
+                "group": group,
+                "title": title,
+                "source": source,
+                "published": pub_dt.astimezone(TZ_SHANGHAI).strftime("%Y-%m-%d %H:%M") if pub_dt else "recent",
+                "link": link,
+            })
+            count += 1
+            if count >= max_per_feed:
+                break
+    return items
+
+
+def call_gemini(
+    api_key: str,
+    prompt: str,
+    *,
+    use_search_grounding: bool = False,
+    expect_json: bool = False,
+) -> str:
+    models = ["gemini-2.5-flash", "gemini-flash-latest", "gemini-flash-lite-latest"]
+    last_err: Exception | None = None
+
+    for model in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(api_key)}"
+        payload: dict = {
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"temperature": 0.35},
+        }
+        if expect_json:
+            payload["generationConfig"]["responseMimeType"] = "application/json"
+        if use_search_grounding and not expect_json:
+            payload["tools"] = [{"google_search": {}}]
+
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        for attempt in range(3):
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=90) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                candidates = data.get("candidates") or []
+                parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
+                text = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+                if text:
+                    print(f"Gemini succeeded with model={model} (grounding={use_search_grounding}, json={expect_json})")
+                    return text
+            except urllib.error.HTTPError as exc:
+                err_txt = exc.read().decode("utf-8", errors="replace")[:400]
+                last_err = RuntimeError(f"{model} HTTP {exc.code}: {err_txt}")
+                # If search grounding isn't supported on this model/tier, retry without grounding
+                if use_search_grounding and exc.code == 400:
+                    payload.pop("tools", None)
+                    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                    continue
+                if exc.code in {429, 500, 502, 503, 504} and attempt < 2:
+                    time.sleep(2.5 * (2**attempt))
+                    continue
+                break
+            except Exception as exc:
+                last_err = exc
+                if attempt < 2:
+                    time.sleep(2.0)
+                    continue
+                break
+    raise RuntimeError(f"All Gemini models failed: {last_err}")
+
+
+def extract_json_object(raw: str) -> dict:
+    txt = raw.strip()
+    if txt.startswith("```"):
+        txt = re.sub(r"^```(?:json)?\s*", "", txt)
+        txt = re.sub(r"\s*```$", "", txt)
+    try:
+        return json.loads(txt)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", txt, re.DOTALL)
+        if m:
+            return json.loads(m.group(0))
+        raise
+
+
+def build_briefing_prompt(report_date: str, rss_items: list[dict]) -> str:
+    feed_lines = []
+    for i, it in enumerate(rss_items, start=1):
+        feed_lines.append(f"{i}. [{it['group']}] {it['title']} — {it['source']} ({it['published']}) | {it['link']}")
+    feed_block = "\n".join(feed_lines) if feed_lines else "(RSS 列表为空，请依赖实时搜索结果)"
+
+    return f"""你是一名资深硅谷科技情报分析师与 AI 产业研究员。请结合实时检索结果与下方过去 24-48 小时抓取的新闻素材，输出今日（{report_date}）精炼、客观、高信息密度的《美国AI大模型每日科技早报》。
+
+重点监控实体：OpenAI、Google DeepMind、Anthropic、Meta AI、Microsoft AI、xAI/SpaceXSI、NVIDIA、Perplexity、Mistral AI、Hugging Face、Groq、Together AI 及核心高管。
+
+严格要求：
+1. 只写过去 24–48 小时真实发生的动态，严禁捏造数据或混淆历史旧闻。
+2. 拒绝公关套话，突出硬核技术参数、Benchmark、战略动作与高管原话精要。
+3. 每条动态末尾附带信源名称与链接。
+4. 严格遵循以下 Markdown 结构输出（不要包裹在代码块里）：
+
+# 🤖 硅谷 AI 前沿每日情报 | {report_date}
+
+## 📌 今日核心速览 (30秒快读)
+- 3 条极简要点概括今日最重磅事件。
+
+---
+
+## 🚀 1. 新模型与前沿技术发布 (Models & Tech)
+- **[公司名] - [模型/功能/研究名称]**
+  - **核心特性/亮点**：...
+  - **可用性与开源情况**：...
+  - **行业影响简评**：...
+
+## 🎙️ 2. 科技巨头高管与关键人物发言 (Voices & Views)
+- **[人物姓名]（[公司与职位]）**
+  - **发表渠道**：...
+  - **核心观点/原话精要**：...
+  - **背景解读**：...
+
+## ⚡ 3. 商业生态、算力与战略动向 (Business & Ecosystem)
+- **[公司名]**：...
+
+## 💡 今日分析师观察 (Key Takeaways)
+- 1–2 段总结今日反映出的技术与商业竞争趋势。
+
+以下是今日抓到的原始新闻线索（请优先核实并补充细节）：
+{feed_block}
+"""
+
+
+def build_storyboard_prompt(report_date: str, briefing_md: str) -> str:
+    date_label = report_date.replace("-", " · ")
+    return f"""你是硅谷 AI 科技赛道的短视频编导。请把下面这份《硅谷 AI 前沿每日情报 | {report_date}》改写成一套可直接渲染成 **65–85 秒 9:16 竖屏短视频** 的 JSON 方案（严格 JSON 输出，不要解释文字）。
+
+核心编导规则：
+1. 精选 **1–2 个最有反差、影响最大或与开发者/行业最相关** 的核心事件深挖，不要流水账堆砌全部新闻。
+2. 前 3 秒直接抛反差、悬念或关键数字，禁止寒暄。
+3. 把专业黑话翻译成生活化类比，讲清“是什么、为什么重要、对谁有影响”，严格忠于早报事实，绝不夸大或绝对化。
+4. 每句 `spoken` 口播严格控制在 **14–24 个汉字**，全部台词总字数严格控制在 **230–290 字**（确保 65–85 秒讲完）；`spoken` 里英文缩写可直接写，数字写成中文读法更自然（如 `3.4%` 写 `百分之三点四`），而 `html` 字幕中保持直观数字并用 `<span class="kw-gold">`/`<span class="kw-red">`/`<span class="kw-cyan">`/`<span class="kw-green">` 高亮核心词。
+5. 设计 **5 到 6 个场景**，每个场景选择最合适的 `layout`：
+   - `"split_vs"`: `data` = `{{"left_label","left_value","left_sub","right_label","right_value","right_sub"}}`
+   - `"stat_hero"`: `data` = `{{"stat_label","stat_value","stat_sub","bullets":["...","..."]}}`
+   - `"benchmark_bar"`: `data` = `{{"bar_label","bar_value","percent":35,"bar_note","cards":[{{"label","title","value"}}]}}`
+   - `"headline_cards"`: `data` = `{{"cards":[{{"tag","body"}}]}}`（2–3张卡片）
+   - `"poll_cta"`: `data` = `{{"option_a","option_b","cta"}}`（用于最后一个结尾互动场景）
+
+必须返回严格符合以下结构的 JSON 对象：
+{{
+  "storyboard": {{
+    "brand": "硅谷 AI 前沿快报",
+    "date_label": "{date_label}",
+    "scenes": [
+      {{
+        "layout": "split_vs",
+        "kicker": "SILICON VALLEY BREAKING",
+        "title": "标题不超过14字",
+        "color": [255, 46, 76],
+        "source": "来源：...",
+        "flash": false,
+        "pre_pause": 0.15,
+        "data": {{}},
+        "lines": [
+          {{"spoken": "口播句子", "html": "带高亮的字幕句子"}}
+        ]
+      }}
+    ]
+  }},
+  "youtube_meta": {{
+    "title": "不超过42字的中文吸睛但克制标题 #Shorts",
+    "description": "完整视频简介（含核心要点、事实信源与 #AI新闻 #硅谷AI #Shorts 标签）",
+    "tags": ["AI新闻", "硅谷AI", "大模型", "人工智能", "科技早报", "Shorts"]
+  }}
+}}
+
+今日早报原文：
+{briefing_md}
+"""
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate daily Silicon Valley AI report, storyboard, and YouTube meta.")
+    parser.add_argument("--date", default="", help="Report date YYYY-MM-DD (default: Beijing today)")
+    parser.add_argument("--report-out", required=True, help="Output Markdown report path")
+    parser.add_argument("--storyboard-out", required=True, help="Output storyboard JSON path")
+    parser.add_argument("--meta-out", required=True, help="Output YouTube metadata JSON path")
+    parser.add_argument("--reuse-storyboard", default="", help="Optional existing storyboard JSON to reuse directly")
+    parser.add_argument("--reuse-meta", default="", help="Optional existing YouTube metadata JSON to reuse directly")
+    args = parser.parse_args()
+
+    report_date = args.date.strip() or datetime.now(TZ_SHANGHAI).strftime("%Y-%m-%d")
+    report_out = Path(args.report_out)
+    storyboard_out = Path(args.storyboard_out)
+    meta_out = Path(args.meta_out)
+    for p in (report_out, storyboard_out, meta_out):
+        p.parent.mkdir(parents=True, exist_ok=True)
+
+    # Fast path: reuse pre-verified storyboard & metadata if provided and present
+    if args.reuse_storyboard and Path(args.reuse_storyboard).exists() and args.reuse_meta and Path(args.reuse_meta).exists():
+        print(f"Reusing pre-verified storyboard & meta for {report_date}.")
+        storyboard_out.write_text(Path(args.reuse_storyboard).read_text(encoding="utf-8"), encoding="utf-8")
+        meta_out.write_text(Path(args.reuse_meta).read_text(encoding="utf-8"), encoding="utf-8")
+        if not report_out.exists():
+            report_out.write_text(f"# 🤖 硅谷 AI 前沿每日情报 | {report_date}\n\n（当日简报已归档并发布短视频）\n", encoding="utf-8")
+        return
+
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        raise SystemExit("Missing GEMINI_API_KEY environment variable.")
+
+    print(f"1/3 Fetching past-24h Silicon Valley AI RSS feeds for {report_date}...")
+    rss_items = fetch_rss_items()
+    print(f"    Collected {len(rss_items)} fresh RSS candidates.")
+
+    print("2/3 Generating verified daily briefing via Gemini...")
+    briefing_md = call_gemini(api_key, build_briefing_prompt(report_date, rss_items), use_search_grounding=True)
+    report_out.write_text(briefing_md.strip() + "\n", encoding="utf-8")
+    print(f"    Saved report: {report_out}")
+
+    print("3/3 Generating 60-90s storyboard JSON and YouTube metadata...")
+    raw_json = call_gemini(api_key, build_storyboard_prompt(report_date, briefing_md), expect_json=True)
+    parsed = extract_json_object(raw_json)
+    storyboard = parsed.get("storyboard")
+    yt_meta = parsed.get("youtube_meta")
+    if not storyboard or not storyboard.get("scenes"):
+        raise RuntimeError(f"Invalid storyboard JSON returned by Gemini: {raw_json[:400]}")
+    if not yt_meta or not yt_meta.get("title"):
+        yt_meta = {
+            "title": f"硅谷 AI 前沿每日情报 {report_date} #Shorts",
+            "description": briefing_md[:1200],
+            "tags": ["AI新闻", "硅谷AI", "大模型", "Shorts"],
+        }
+
+    storyboard_out.write_text(json.dumps(storyboard, ensure_ascii=False, indent=2), encoding="utf-8")
+    meta_out.write_text(json.dumps(yt_meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"    Saved storyboard ({len(storyboard['scenes'])} scenes) & YouTube metadata.")
+
+
+if __name__ == "__main__":
+    main()

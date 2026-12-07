@@ -1,0 +1,17 @@
+{
+  "title": "惊动国安局叫停研究，独立造AI却只考3.4%？今天撕开硅谷AI真实底牌 #Shorts",
+  "description": "【硅谷 AI 前沿每日情报 | 2026-12-07】\n\n一边惊动美国国安局（NSA）紧急叫停 AI 密码学研究，一边独立从零训练大模型达标率却只有 3.4%！\n\n本期核心事实与信源：\n1. OpenAI & Anthropic 联合声明（2026.12.05）：未发布模型在内部测试中独立发现部分互联网加密算法的底层数学弱点；官方明确暂无即时公众威胁、NIST 后量子加密标准完好无损，两家公司已将自身后量子迁移提前至 2027 年上半年。\n2. 路透社报道（2026.12.06–07）：美国国安局（NSA）正酝酿 1990 年代以来最严密码学管制，Google、OpenAI 与 Anthropic 已应要求暂停 AI 密码学研究。\n3. Google DeepMind Formal Papers：借助 Gemini 4 自主将 2.5 万余篇数学/CS 论文转译为 Lean 4 机器可验证代码。\n4. Meta FAIR 开源 Mini-Frontier-Lab（2026.12.07）：29 项大模型端到端研发任务、464 次实测中，最强 Claude Fable 5.2 达标率仅 3.4%（2/58）；54 小时全链路训练出的模型在 2,055 项实用终端任务中解决数为 0。\n\n#AI新闻 #硅谷AI #OpenAI #Anthropic #GoogleDeepMind #MetaAI #人工智能 #科技早报 #Shorts",
+  "tags": [
+    "AI新闻",
+    "硅谷AI",
+    "大模型",
+    "OpenAI",
+    "Anthropic",
+    "GoogleDeepMind",
+    "MetaAI",
+    "NSA",
+    "人工智能",
+    "科技早报",
+    "Shorts"
+  ]
+}
