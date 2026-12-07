@@ -1,0 +1,73 @@
+name: Publish Silicon Valley AI Daily to YouTube
+
+on:
+  workflow_dispatch:
+    inputs:
+      report_date:
+        description: '日报日期（YYYY-MM-DD，默认北京时间今天）'
+        required: false
+        default: ''
+      release_tag:
+        description: 'GitHub Release 标签名'
+        required: false
+        default: 'silicon-valley-ai-daily'
+      privacy_status:
+        description: '可选覆盖隐私设置（public / unlisted / private，留空使用仓库默认配置）'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: silicon-valley-ai-youtube-publish
+  cancel-in-progress: false
+
+jobs:
+  publish-youtube:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Resolve report date and download media from GitHub Release
+        id: dl
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_DATE: ${{ inputs.report_date }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          REPORT_DATE="${INPUT_DATE:-$(TZ=Asia/Shanghai date +%Y-%m-%d)}"
+          echo "report_date=${REPORT_DATE}" >> "$GITHUB_OUTPUT"
+          mkdir -p /tmp/yt_publish
+          gh release download "$RELEASE_TAG" \
+            --pattern "silicon_valley_ai_daily_${REPORT_DATE}*" \
+            --dir /tmp/yt_publish \
+            --clobber
+          ls -lh /tmp/yt_publish
+
+      - name: Upload to YouTube Shorts
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          YOUTUBE_PRIVACY_STATUS: ${{ secrets.YOUTUBE_PRIVACY_STATUS }}
+          REPORT_DATE: ${{ steps.dl.outputs.report_date }}
+          INPUT_PRIVACY: ${{ inputs.privacy_status }}
+        run: |
+          VIDEO="/tmp/yt_publish/silicon_valley_ai_daily_${REPORT_DATE}.mp4"
+          META="/tmp/yt_publish/silicon_valley_ai_daily_${REPORT_DATE}_meta.json"
+          COVER="/tmp/yt_publish/silicon_valley_ai_daily_${REPORT_DATE}_cover.jpg"
+          ARGS=(--video "$VIDEO" --meta "$META")
+          if [ -f "$COVER" ]; then
+            ARGS+=(--cover "$COVER")
+          fi
+          if [ -n "$INPUT_PRIVACY" ]; then
+            ARGS+=(--privacy "$INPUT_PRIVACY")
+          fi
+          python3 scripts/publish_youtube_from_release.py "${ARGS[@]}"
