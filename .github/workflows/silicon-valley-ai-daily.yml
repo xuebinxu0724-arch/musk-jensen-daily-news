@@ -82,6 +82,9 @@ jobs:
         if: ${{ steps.meta.outputs.skip_all != 'true' }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
+          OPENAI_MODEL: ${{ secrets.OPENAI_MODEL }}
           REPORT_DATE: ${{ steps.meta.outputs.report_date }}
           REPORT_FILE: ${{ steps.meta.outputs.report_file }}
           STORYBOARD_FILE: ${{ steps.meta.outputs.storyboard_file }}

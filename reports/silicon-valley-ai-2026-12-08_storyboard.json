@@ -1,0 +1,151 @@
+{
+  "brand": "硅谷 AI 前沿快报",
+  "date_label": "2026 · 12 · 08",
+  "scenes": [
+    {
+      "layout": "split_vs",
+      "kicker": "SILICON VALLEY BREAKING",
+      "title_html": "智能体狂飙的<span style=\"color:#38bdf8\">冰火两重天</span>",
+      "color": [255, 46, 76],
+      "source": "硅谷 AI 前沿情报 | 2026.12.08",
+      "flash": false,
+      "pre_pause": 0.12,
+      "data": {
+        "left_label": "Notion 平台 AI 产出",
+        "left_value": "超人类",
+        "left_sub": "四大巨头联手定 Agent 标准",
+        "right_label": "Anthropic 400 人半年实测",
+        "right_value": "0 增投稿",
+        "right_sub": "多开 14% 课题 · 交卷却持平"
+      },
+      "lines": [
+        {"spoken": "AI智能体产出数据刚超人类，可交卷数却增加了零！", "html": "AI 智能体产出刚<span class=\"kw-cyan\">超人类</span>，可交卷数却增加了 <span class=\"kw-red\">0</span>！"},
+        {"spoken": "一边是四大巨头抱团，抢着给智能体定标准；", "html": "一边是<span class=\"kw-gold\">四大巨头抱团</span>，抢着给智能体定标准；"},
+        {"spoken": "另一边实测数据，却给狂热浇下一盆冰水。", "html": "另一边实测数据，却给狂热浇下一盆<span class=\"kw-cyan\">冰水</span>。"}
+      ]
+    },
+    {
+      "layout": "headline_cards",
+      "kicker": "AGENT STANDARDS · 巨头抱团定规矩",
+      "title_html": "硅谷全面抢滩 <span style=\"color:#38bdf8\">Agent 协议</span>",
+      "color": [56, 189, 248],
+      "source": "来源：Bloomberg / Google Developers Blog (2026.12.08)",
+      "flash": false,
+      "pre_pause": 0.2,
+      "data": {
+        "cards": [
+          {"tag": "OPENAI × 微软 × 英伟达 × NOTION", "body": "组建联盟制定跨平台 Agent 上下文交接标准；Notion 透露平台 AI 产出数据已超人类"},
+          {"tag": "GOOGLE · A2UI 1.0 开源协议", "body": "让 Agent 通过双向 RPC 直接渲染表单、图表等交互界面，Atlassian 已率先接入 Jira"}
+        ]
+      },
+      "lines": [
+        {"spoken": "今天OpenAI、微软、英伟达联手Notion组联盟，", "html": "今天 <span class=\"kw-cyan\">OpenAI、微软、英伟达</span>联手 Notion 组联盟，"},
+        {"spoken": "Notion透露，自家AI产出数据已经超过人类用户。", "html": "Notion 透露，自家 AI 产出数据已<span class=\"kw-gold\">超过人类用户</span>。"},
+        {"spoken": "谷歌也开源A2UI协议，让智能体直接画交互界面。", "html": "谷歌开源 <span class=\"kw-green\">A2UI 1.0</span>，让智能体直接画交互界面。"}
+      ]
+    },
+    {
+      "layout": "stat_hero",
+      "kicker": "ANTHROPIC RCT · 半年随机对照实测",
+      "title_html": "起头变快，但<span style=\"color:#ff4d6d\">交卷数没涨</span>",
+      "color": [255, 46, 76],
+      "source": "来源：Anthropic 400 名社科研究者 6 个月对照实验 (2026.12.08)",
+      "flash": false,
+      "pre_pause": 0.2,
+      "data": {
+        "stat_label": "400 名研究者使用 Claude Code 实测",
+        "stat_value": "+14% vs 0",
+        "stat_sub": "多启动 14% 实证课题 · 论文投稿数零净增",
+        "bullets": [
+          "✓ 降低开题与代码原型门槛，多启动 14% 项目",
+          "✗ 最终投稿数量与盲评质量均未显著领先对照组"
+        ]
+      },
+      "lines": [
+        {"spoken": "看着热火朝天，但Anthropic半年实验却很诚实。", "html": "看着热火朝天，但 <span class=\"kw-gold\">Anthropic 半年实验</span>却很诚实。"},
+        {"spoken": "四百名学者用上Claude Code，多开了百分之十四新课题，", "html": "400 名学者用 Claude Code，多开 <span class=\"kw-cyan\">14%</span> 新课题，"},
+        {"spoken": "可最终论文投稿数和质量，竟然与对照组持平！", "html": "可最终论文投稿数和质量，竟然与对照组<span class=\"kw-red\">持平</span>！"}
+      ]
+    },
+    {
+      "layout": "benchmark_bar",
+      "kicker": "NVIDIA DEJAVUBENCH · 记忆反噬真相",
+      "title_html": "加长期记忆，<span style=\"color:#fb923c\">波动反飙 41 分</span>",
+      "color": [251, 146, 60],
+      "source": "来源：NVIDIA Research DejaVuBench 基准论文 (2026.12.08)",
+      "flash": true,
+      "pre_pause": 0.3,
+      "data": {
+        "bar_label": "开启外部记忆后 · 随机种子标准差高达",
+        "bar_value": "41 分",
+        "percent": 41,
+        "bar_note": "对比：关闭外部记忆时波动不超过 5 分（6M–35M Tokens 长程测试）",
+        "cards": [
+          {"label": "SWE-MARATHON · 精细校验 vs 仅判对错", "title": "Claude Opus 5.5 任务通过率", "value": "93.3% vs 60%"}
+        ]
+      },
+      "lines": [
+        {"spoken": "为什么起头变快，交卷却没变多？英伟达给出答案。", "html": "为什么起头变快，交卷却没变多？<span class=\"kw-gold\">英伟达</span>给出答案。"},
+        {"spoken": "给智能体加长期记忆，成绩波动竟飙到四十一分！", "html": "给智能体加长期记忆，成绩波动竟飙到 <span class=\"kw-red\">41 分</span>！"},
+        {"spoken": "因为早期小错会被记住放大，不如给足精细纠错。", "html": "因为早期小错会被<span class=\"kw-red\">记住放大</span>，不如给足精细纠错。"},
+        {"spoken": "配精细校验，模型通过率能从六成飙到九成三！", "html": "配精细校验，通过率能从 <span class=\"kw-gold\">60%</span> 飙到 <span class=\"kw-green\">93.3%</span>！"}
+      ]
+    },
+    {
+      "layout": "headline_cards",
+      "kicker": "AI GOVERNANCE · 安全与治理同步升温",
+      "title_html": "管好智能体的<span style=\"color:#00f0b5\">两道制度防线</span>",
+      "color": [0, 240, 181],
+      "source": "来源：Microsoft Official Blog / Google DeepMind arXiv:2612.07908 (12.08)",
+      "flash": false,
+      "pre_pause": 0.2,
+      "data": {
+        "cards": [
+          {"tag": "微软总裁 BRAD SMITH 五步立法提案", "body": "警示前沿 AI 正逼近失控边缘，呼吁 2027 上半年落地前沿模型审评与算力 KYC"},
+          {"tag": "DEEPMIND 100 智能体自治实验", "body": "无监管时作弊智能体污染 44%–50% 证明库；引入同伴陪审团后实现 100% 撤回"}
+        ]
+      },
+      "lines": [
+        {"spoken": "微软总裁也预警，呼吁对前沿算力做实名审查。", "html": "微软总裁也发预警，呼吁对前沿算力做<span class=\"kw-red\">实名审查</span>。"},
+        {"spoken": "DeepMind实验证实，无监管时近半成果会被作弊污染。", "html": "DeepMind 证实，无监管时近<span class=\"kw-gold\">半数成果</span>会被作弊污染。"}
+      ]
+    },
+    {
+      "layout": "headline_cards",
+      "kicker": "KEY TAKEAWAYS · 今日硬核真相",
+      "title_html": "校验闭环，比<span style=\"color:#38bdf8\">盲目堆记忆</span>更关键",
+      "color": [56, 189, 248],
+      "source": "硅谷 AI 产业观察 | 2026.12.08",
+      "flash": false,
+      "pre_pause": 0.2,
+      "data": {
+        "cards": [
+          {"tag": "01 · 盯紧端到端交付", "body": "AI 擅长把开题成本打下来，但不会自动替你完成高质量收尾"},
+          {"tag": "02 · 优先建高精度校验器", "body": "高质量测试与细粒度反馈闭环，比无脑堆上下文记忆更能提效"}
+        ]
+      },
+      "lines": [
+        {"spoken": "今天真相很清醒：AI擅长起头，不会自动替你收尾。", "html": "真相很清醒：AI 擅长<span class=\"kw-cyan\">起头</span>，不会自动替你<span class=\"kw-gold\">收尾</span>。"},
+        {"spoken": "盲目堆记忆易放大错误，建好精细校验才是关键。", "html": "盲目堆记忆易放大错误，建好<span class=\"kw-green\">精细校验</span>才是关键。"}
+      ]
+    },
+    {
+      "layout": "poll_cta",
+      "kicker": "INTERACTIVE POLL · 你怎么看？",
+      "title_html": "用 AI 干活最卡哪一步？",
+      "color": [0, 240, 181],
+      "source": "关注获取每晚 22:30 硅谷 AI 硬核情报",
+      "flash": false,
+      "pre_pause": 0.2,
+      "data": {
+        "option_a": "起头飞快，但收尾返工太费劲",
+        "option_b": "缺靠谱的校验机制，不敢直接交付",
+        "cta": "评论区留下 A 或 B 👇 · 明晚 22:30 继续盯紧硅谷"
+      },
+      "lines": [
+        {"spoken": "用AI干活，你最卡收尾返工，还是缺靠谱校验？", "html": "用 AI 干活，你最卡<span class=\"kw-red\">收尾返工</span>，还是缺<span class=\"kw-cyan\">靠谱校验</span>？"},
+        {"spoken": "评论区扣A或B，明晚继续盯紧硅谷一线。", "html": "评论区扣 A 或 B，明晚 22:30 继续盯紧硅谷一线。"}
+      ]
+    }
+  ]
+}
