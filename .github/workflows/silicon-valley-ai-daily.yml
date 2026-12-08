@@ -2,8 +2,10 @@ name: Daily Silicon Valley AI Video & YouTube Shorts
 
 on:
   schedule:
-    # 每天北京时间 22:30（UTC 14:30）自动全流程运行
-    - cron: '30 14 * * *'
+    # 避开 GitHub 整点/半点拥堵队列：主触发 北京时间 22:17 (UTC 14:17) + 兜底 北京时间 22:53 (UTC 14:53)
+    # 已内置防重复守卫：当日早报生成后，兜底触发会自动跳过，绝不重复发布
+    - cron: '17 14 * * *'
+    - cron: '53 14 * * *'
   workflow_dispatch:
     inputs:
       report_date:
@@ -48,17 +50,26 @@ jobs:
         id: meta
         env:
           INPUT_DATE: ${{ inputs.report_date }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           REPORT_DATE="${INPUT_DATE:-$(TZ=Asia/Shanghai date +%Y-%m-%d)}"
+          REPORT_FILE="reports/silicon-valley-ai-${REPORT_DATE}.md"
           mkdir -p /tmp/sv_ai_out
           echo "report_date=${REPORT_DATE}" >> "$GITHUB_OUTPUT"
-          echo "report_file=reports/silicon-valley-ai-${REPORT_DATE}.md" >> "$GITHUB_OUTPUT"
+          echo "report_file=${REPORT_FILE}" >> "$GITHUB_OUTPUT"
           echo "storyboard_file=/tmp/sv_ai_out/silicon_valley_ai_daily_${REPORT_DATE}_storyboard.json" >> "$GITHUB_OUTPUT"
           echo "meta_file=/tmp/sv_ai_out/silicon_valley_ai_daily_${REPORT_DATE}_meta.json" >> "$GITHUB_OUTPUT"
           echo "video_file=/tmp/sv_ai_out/silicon_valley_ai_daily_${REPORT_DATE}.mp4" >> "$GITHUB_OUTPUT"
           echo "cover_file=/tmp/sv_ai_out/silicon_valley_ai_daily_${REPORT_DATE}_cover.jpg" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = "schedule" ] && [ -f "$REPORT_FILE" ]; then
+            echo "Today's briefing (${REPORT_FILE}) already exists; skipping backup schedule run to prevent duplicate publishing."
+            echo "skip_all=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip_all=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Install ffmpeg, CJK fonts, Playwright, edge-tts, and numpy
+        if: ${{ steps.meta.outputs.skip_all != 'true' }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg fonts-noto-cjk
@@ -68,6 +79,7 @@ jobs:
           fi
 
       - name: Generate daily AI briefing, storyboard JSON, and YouTube metadata
+        if: ${{ steps.meta.outputs.skip_all != 'true' }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           REPORT_DATE: ${{ steps.meta.outputs.report_date }}
@@ -86,6 +98,7 @@ jobs:
             --reuse-meta "$REUSE_META"
 
       - name: Render 1080x1920 vertical video and cover image
+        if: ${{ steps.meta.outputs.skip_all != 'true' }}
         env:
           STORYBOARD_FILE: ${{ steps.meta.outputs.storyboard_file }}
           VIDEO_FILE: ${{ steps.meta.outputs.video_file }}
@@ -102,6 +115,7 @@ jobs:
           ffprobe -v error -show_entries format=duration,size -of compact "$VIDEO_FILE"
 
       - name: Upload video, cover, and metadata to GitHub Release
+        if: ${{ steps.meta.outputs.skip_all != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           VIDEO_FILE: ${{ steps.meta.outputs.video_file }}
@@ -111,12 +125,12 @@ jobs:
           if ! gh release view silicon-valley-ai-daily >/dev/null 2>&1; then
             gh release create silicon-valley-ai-daily \
               --title "硅谷 AI 前沿每日短视频归档" \
-              --notes "每天北京时间 22:30 自动生成并归档的硅谷 AI 前沿 9:16 竖屏高清短视频、封面图及发布元数据。"
+              --notes "每天北京时间 22:30 左右自动生成并归档的硅谷 AI 前沿 9:16 竖屏高清短视频、封面图及发布元数据。"
           fi
           gh release upload silicon-valley-ai-daily "$VIDEO_FILE" "$COVER_FILE" "$META_FILE" --clobber
 
       - name: Sync video, cover, and Markdown briefing to Google Drive (反重力测试/)
-        if: ${{ inputs.skip_gdrive != true }}
+        if: ${{ steps.meta.outputs.skip_all != 'true' && inputs.skip_gdrive != true }}
         continue-on-error: true
         env:
           GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
@@ -130,7 +144,7 @@ jobs:
           python3 scripts/upload_to_gdrive.py "$VIDEO_FILE" "$COVER_FILE" "$REPORT_FILE"
 
       - name: Publish automatically to YouTube Shorts
-        if: ${{ inputs.skip_youtube != true }}
+        if: ${{ steps.meta.outputs.skip_all != 'true' && inputs.skip_youtube != true }}
         env:
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
@@ -148,6 +162,7 @@ jobs:
           python3 scripts/publish_youtube_from_release.py "${ARGS[@]}"
 
       - name: Commit and push daily Silicon Valley AI Markdown report
+        if: ${{ steps.meta.outputs.skip_all != 'true' }}
         env:
           REPORT_DATE: ${{ steps.meta.outputs.report_date }}
           REPORT_FILE: ${{ steps.meta.outputs.report_file }}
