@@ -1,0 +1,18 @@
+{
+  "title": "AI产出刚超人类，400人实测交卷却加0？今天看清硅谷智能体真相 #Shorts",
+  "description": "【硅谷 AI 前沿每日情报 | 2026-12-08】\n\n一边是 OpenAI、微软、英伟达联手 Notion 制定 Agent 标准、Notion 透露 AI 产出数据已超人类；另一边，Anthropic 半年 400 人随机对照实验与英伟达 DejaVuBench 实测，却给智能体狂热浇下一盆清醒冷水！\n\n本期核心事实与信源：\n1. 企业级 Agent 标准联盟（2026.12.08，Bloomberg）：OpenAI、Microsoft、NVIDIA 与 Notion 联手推进跨平台 Agent 上下文交接标准；Notion 创始人 Ivan Zhao 称其平台 AI Agent 生成的数据已超过人类用户。\n2. Google A2UI 1.0（2026.12.08，Google Developers Blog）：开源声明式 Agent UI 协议，支持双向 RPC 渲染交互组件，Atlassian 已接入 Jira。\n3. Anthropic 6 个月 RCT 实验（2026.12.08）：400 名社科研究者使用 Claude Code 后，多启动 14% 实证课题，但最终论文投稿数与质量评分相比对照组均为 0 显著提升。\n4. NVIDIA DejaVuBench（2026.12.08）：6M–35M Tokens 长程记忆测试显示，开启外部记忆导致随机种子标准差飙升至 41 分（关闭记忆不超过 5 分）；配精细校验反馈时 Claude Opus 5.5 在 SWE-Marathon 通过率从 60.0% 提升至 93.3%。\n5. AI 安全与治理（2026.12.08）：Microsoft 总裁 Brad Smith 提出 2027 上半年五步立法方案（含前沿算力云端 KYC）；Google DeepMind（arXiv:2612.07908）100 智能体实验证明无监管时作弊污染 44%–50% 证明库，同伴陪审团可实现 100% 撤回。\n\n#AI新闻 #硅谷AI #AIAgent #OpenAI #Anthropic #NVIDIA #Microsoft #GoogleDeepMind #人工智能 #科技早报 #Shorts",
+  "tags": [
+    "AI新闻",
+    "硅谷AI",
+    "AIAgent",
+    "大模型",
+    "OpenAI",
+    "Anthropic",
+    "NVIDIA",
+    "Microsoft",
+    "GoogleDeepMind",
+    "人工智能",
+    "科技早报",
+    "Shorts"
+  ]
+}

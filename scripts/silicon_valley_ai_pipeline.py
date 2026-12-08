@@ -2,7 +2,9 @@
 """Automated daily Silicon Valley AI LLM research, briefing, and 60-90s video storyboard generator.
 
 Fetches past-24h US frontier AI news via RSS feeds + Gemini API (with Google Search grounding
-and automatic model fallback), then writes:
+and automatic model fallback), with automatic fallback to an OpenAI-compatible API
+(`OPENAI_API_KEY`, optional `OPENAI_BASE_URL` / `OPENAI_MODEL`) and a deterministic RSS-only
+fallback if all LLM providers are unavailable (e.g., depleted prepaid credits), then writes:
   1. Markdown daily briefing (`--report-out`)
   2. Structured 60-90s vertical video storyboard JSON (`--storyboard-out`)
   3. YouTube Shorts metadata JSON (`--meta-out`)
@@ -14,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import email.utils
+import html
 import json
 import os
 import re
@@ -108,6 +111,7 @@ def call_gemini(
             payload["tools"] = [{"google_search": {}}]
 
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        account_blocked = False
         for attempt in range(3):
             req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
             try:
@@ -122,6 +126,10 @@ def call_gemini(
             except urllib.error.HTTPError as exc:
                 err_txt = exc.read().decode("utf-8", errors="replace")[:400]
                 last_err = RuntimeError(f"{model} HTTP {exc.code}: {err_txt}")
+                # Fast-fail when account credits are depleted or key is unauthorized
+                if exc.code in {401, 402, 403}:
+                    account_blocked = True
+                    break
                 # If search grounding isn't supported on this model/tier, retry without grounding
                 if use_search_grounding and exc.code == 400:
                     payload.pop("tools", None)
@@ -137,7 +145,274 @@ def call_gemini(
                     time.sleep(2.0)
                     continue
                 break
+        if account_blocked:
+            break
     raise RuntimeError(f"All Gemini models failed: {last_err}")
+
+
+def call_openai_compatible(
+    api_key: str,
+    prompt: str,
+    *,
+    base_url: str = "https://api.openai.com/v1",
+    model: str = "gpt-4o-mini",
+    expect_json: bool = False,
+) -> str:
+    endpoint = f"{base_url.rstrip('/')}/chat/completions"
+    payload: dict = {
+        "model": model,
+        "temperature": 0.35,
+        "messages": [{"role": "user", "content": prompt}],
+    }
+    if expect_json:
+        payload["response_format"] = {"type": "json_object"}
+
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    last_err: Exception | None = None
+    for attempt in range(3):
+        req = urllib.request.Request(
+            endpoint,
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            choices = data.get("choices") or []
+            text = (choices[0].get("message", {}).get("content") or "").strip() if choices else ""
+            if text:
+                print(f"OpenAI-compatible fallback succeeded with model={model} (json={expect_json})")
+                return text
+        except urllib.error.HTTPError as exc:
+            err_txt = exc.read().decode("utf-8", errors="replace")[:400]
+            last_err = RuntimeError(f"OpenAI-compatible {model} HTTP {exc.code}: {err_txt}")
+            if expect_json and exc.code == 400 and "response_format" in payload:
+                payload.pop("response_format", None)
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                continue
+            if exc.code in {401, 402, 403}:
+                break
+            if exc.code in {429, 500, 502, 503, 504} and attempt < 2:
+                time.sleep(2.5 * (2**attempt))
+                continue
+            break
+        except Exception as exc:
+            last_err = exc
+            if attempt < 2:
+                time.sleep(2.0)
+                continue
+            break
+    raise RuntimeError(f"OpenAI-compatible fallback failed: {last_err}")
+
+
+def generate_with_llm(
+    prompt: str,
+    *,
+    gemini_key: str,
+    openai_key: str,
+    openai_base_url: str,
+    openai_model: str,
+    use_search_grounding: bool = False,
+    expect_json: bool = False,
+) -> str | None:
+    errors: list[str] = []
+    if gemini_key:
+        try:
+            return call_gemini(
+                gemini_key,
+                prompt,
+                use_search_grounding=use_search_grounding,
+                expect_json=expect_json,
+            )
+        except Exception as exc:
+            msg = f"Gemini unavailable: {exc}"
+            print(f"::warning::{msg}", file=sys.stderr)
+            errors.append(msg)
+
+    if openai_key:
+        try:
+            return call_openai_compatible(
+                openai_key,
+                prompt,
+                base_url=openai_base_url,
+                model=openai_model,
+                expect_json=expect_json,
+            )
+        except Exception as exc:
+            msg = f"OpenAI-compatible fallback unavailable: {exc}"
+            print(f"::warning::{msg}", file=sys.stderr)
+            errors.append(msg)
+
+    if not errors:
+        print("::warning::No LLM API keys configured (GEMINI_API_KEY / OPENAI_API_KEY); falling back to RSS-only synthesis.", file=sys.stderr)
+    return None
+
+
+def _clean_rss_title(title: str, source: str) -> str:
+    cleaned = title.strip()
+    if source and cleaned.endswith(f" - {source}"):
+        cleaned = cleaned[: -(len(source) + 3)].strip()
+    return cleaned
+
+
+def build_rss_fallback_briefing(report_date: str, rss_items: list[dict]) -> str:
+    top_items = rss_items[:12]
+    highlights = []
+    for it in top_items[:3]:
+        clean_title = _clean_rss_title(it["title"], it["source"])
+        highlights.append(f"- **{it['group']}**：{clean_title}（来源：{it['source']}）")
+    if not highlights:
+        highlights = ["- 今日 RSS 线索暂缺，请检查网络或补充 GEMINI_API_KEY / OPENAI_API_KEY 额度后重跑。"]
+
+    sections: dict[str, list[str]] = {
+        "models": [],
+        "voices": [],
+        "business": [],
+    }
+    for idx, it in enumerate(top_items):
+        clean_title = _clean_rss_title(it["title"], it["source"])
+        line = f"- **[{it['group']}]** {clean_title}。信源：[{it['source']}]({it['link']})（{it['published']}）"
+        if idx < 4:
+            sections["models"].append(line)
+        elif idx < 8:
+            sections["voices"].append(line)
+        else:
+            sections["business"].append(line)
+
+    def _join_or_empty(lines: list[str]) -> str:
+        return "\n".join(lines) if lines else "- （本日该板块暂无额外 RSS 增补线索）"
+
+    return (
+        f"# 🤖 硅谷 AI 前沿每日情报 | {report_date}\n\n"
+        "> 注：本次运行触发了 RSS 兜底模式（LLM 额度不可用），以下内容直接整理自过去 24–48 小时公开新闻源。\n\n"
+        "## 📌 今日核心速览 (30秒快读)\n"
+        + "\n".join(highlights)
+        + "\n\n---\n\n"
+        "## 🚀 1. 新模型与前沿技术发布 (Models & Tech)\n"
+        + _join_or_empty(sections["models"])
+        + "\n\n## 🎙️ 2. 科技巨头高管与关键人物发言 (Voices & Views)\n"
+        + _join_or_empty(sections["voices"])
+        + "\n\n## ⚡ 3. 商业生态、算力与战略动向 (Business & Ecosystem)\n"
+        + _join_or_empty(sections["business"])
+        + "\n\n## 💡 今日分析师观察 (Key Takeaways)\n"
+        "- 本期由自动 RSS 兜底管线生成，覆盖 OpenAI、Google DeepMind、Anthropic、Meta、Microsoft 与 NVIDIA 过去 24–48 小时最新公开报道；建议及时补充 `GEMINI_API_KEY`（或配置 `OPENAI_API_KEY`）以恢复深度中文编译与交叉核实。\n"
+    )
+
+
+def build_rss_fallback_storyboard(report_date: str, rss_items: list[dict]) -> tuple[dict, dict]:
+    date_label = report_date.replace("-", " · ")
+    picked = rss_items[:6]
+    cards_1 = []
+    cards_2 = []
+    for idx, it in enumerate(picked):
+        clean_title = _clean_rss_title(it["title"], it["source"])
+        snippet = clean_title if len(clean_title) <= 64 else clean_title[:61].rstrip() + "..."
+        card = {"tag": it["source"].upper()[:28], "body": snippet}
+        if idx < 3:
+            cards_1.append(card)
+        else:
+            cards_2.append(card)
+
+    if not cards_1:
+        cards_1 = [{"tag": "SILICON VALLEY AI", "body": f"{report_date} 硅谷前沿 AI 动态汇总"}]
+    if not cards_2:
+        cards_2 = cards_1[:2]
+
+    first_src = html.escape(picked[0]["source"]) if picked else "公开科技媒体"
+    total_cnt = len(rss_items)
+    storyboard = {
+        "brand": "硅谷 AI 前沿快报",
+        "date_label": date_label,
+        "scenes": [
+            {
+                "layout": "stat_hero",
+                "kicker": "SILICON VALLEY DAILY",
+                "title_html": f"硅谷 AI <span style=\"color:#38bdf8\">今日情报速览</span>",
+                "color": [56, 189, 248],
+                "source": f"硅谷 AI 前沿情报 | {report_date}",
+                "flash": False,
+                "pre_pause": 0.15,
+                "data": {
+                    "stat_label": "过去 48 小时重点监控线索",
+                    "stat_value": f"{max(total_cnt, 1)} 条",
+                    "stat_sub": "覆盖 OpenAI · DeepMind · Anthropic · Meta · NVIDIA",
+                    "bullets": [
+                        f"✓ 首发信源包含 {first_src} 等硅谷一线媒体",
+                        "✓ 完整双语原始信源已同步至每日早报文档",
+                    ],
+                },
+                "lines": [
+                    {"spoken": f"欢迎收看{report_date}硅谷AI前沿每日速报。", "html": f"欢迎收看 <span class=\"kw-cyan\">{report_date}</span> 硅谷 AI 前沿速报。"},
+                    {"spoken": "过去二十四小时，硅谷大模型阵营又有密集新动态。", "html": "过去 24 小时，硅谷大模型阵营迎来<span class=\"kw-gold\">密集新动态</span>。"},
+                    {"spoken": "我们从一线公开信源筛选出最值得关注的核心焦点。", "html": "我们从一线信源筛选出最值得关注的核心焦点。"},
+                ],
+            },
+            {
+                "layout": "headline_cards",
+                "kicker": "FRONTIER MODELS · 大模型一线",
+                "title_html": "头部实验室<span style=\"color:#fde047\">最新动向</span>",
+                "color": [250, 204, 21],
+                "source": f"来源：Google News RSS 公开信源 ({report_date})",
+                "flash": False,
+                "pre_pause": 0.2,
+                "data": {"cards": cards_1},
+                "lines": [
+                    {"spoken": "先看OpenAI、Anthropic和DeepMind阵营最新消息。", "html": "先看 <span class=\"kw-cyan\">OpenAI / Anthropic / DeepMind</span> 阵营动态。"},
+                    {"spoken": "屏幕上方展示了今天外媒报道最集中的三条一线头条。", "html": "屏幕上方展示了今天外媒最集中的三条一线头条。"},
+                    {"spoken": "前沿能力竞赛与安全合规博弈，正在同步加速推进。", "html": "前沿能力竞赛与<span class=\"kw-gold\">安全合规博弈</span>正同步加速。"},
+                ],
+            },
+            {
+                "layout": "headline_cards",
+                "kicker": "ECOSYSTEM · 算力与产业生态",
+                "title_html": "算力基建与<span style=\"color:#34f5c5\">商业落地</span>",
+                "color": [0, 240, 181],
+                "source": f"来源：硅谷科技媒体实时聚合 ({report_date})",
+                "flash": False,
+                "pre_pause": 0.2,
+                "data": {"cards": cards_2},
+                "lines": [
+                    {"spoken": "再看微软、Meta和英伟达所在的算力与产品生态。", "html": "再看 <span class=\"kw-green\">微软、Meta 与英伟达</span> 的算力与产品生态。"},
+                    {"spoken": "企业级智能体标准、基础设施投入和真实回报成为焦点。", "html": "企业级 Agent 标准与<span class=\"kw-cyan\">真实回报</span>成为焦点。"},
+                    {"spoken": "完整原始链接已归档在今日硅谷AI早报中方便查阅。", "html": "完整原始链接已归档在今日硅谷 AI 早报中。"},
+                ],
+            },
+            {
+                "layout": "poll_cta",
+                "kicker": "INTERACTIVE POLL · 你怎么看？",
+                "title_html": "你最看好哪条主线？",
+                "color": [255, 46, 76],
+                "source": "关注获取每晚 22:30 硅谷 AI 硬核情报",
+                "flash": False,
+                "pre_pause": 0.2,
+                "data": {
+                    "option_a": "前沿基础模型持续突破上限",
+                    "option_b": "企业级 Agent 标准与真实落地",
+                    "cta": "评论区留下 A 或 B 👇 · 明晚继续盯紧硅谷",
+                },
+                "lines": [
+                    {"spoken": "接下来你更看好模型突破上限，还是智能体真实落地？", "html": "你更看好<span class=\"kw-cyan\">模型突破上限</span>，还是 <span class=\"kw-green\">Agent 真实落地</span>？"},
+                    {"spoken": "评论区留下你的判断，明晚继续盯紧硅谷一线。", "html": "评论区留下判断，明晚继续盯紧硅谷一线。"},
+                ],
+            },
+        ],
+    }
+
+    desc_lines = [f"【硅谷 AI 前沿每日情报 | {report_date}】", "", "本期自动聚合过去 24-48 小时硅谷 AI 一线公开信源："]
+    for idx, it in enumerate(picked, start=1):
+        desc_lines.append(f"{idx}. {_clean_rss_title(it['title'], it['source'])} ({it['source']})")
+    desc_lines.append("")
+    desc_lines.append("#AI新闻 #硅谷AI #大模型 #人工智能 #科技早报 #Shorts")
+    yt_meta = {
+        "title": f"硅谷 AI 前沿每日情报速览（{report_date}）#Shorts",
+        "description": "\n".join(desc_lines),
+        "tags": ["AI新闻", "硅谷AI", "大模型", "人工智能", "科技早报", "Shorts"],
+    }
+    return storyboard, yt_meta
 
 
 def extract_json_object(raw: str) -> dict:
@@ -275,26 +550,60 @@ def main() -> None:
             report_out.write_text(f"# 🤖 硅谷 AI 前沿每日情报 | {report_date}\n\n（当日简报已归档并发布短视频）\n", encoding="utf-8")
         return
 
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        raise SystemExit("Missing GEMINI_API_KEY environment variable.")
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    openai_key = os.environ.get("OPENAI_API_KEY", "").strip()
+    openai_base_url = os.environ.get("OPENAI_BASE_URL", "").strip() or "https://api.openai.com/v1"
+    openai_model = os.environ.get("OPENAI_MODEL", "").strip() or "gpt-4o-mini"
 
     print(f"1/3 Fetching past-24h Silicon Valley AI RSS feeds for {report_date}...")
     rss_items = fetch_rss_items()
     print(f"    Collected {len(rss_items)} fresh RSS candidates.")
 
-    print("2/3 Generating verified daily briefing via Gemini...")
-    briefing_md = call_gemini(api_key, build_briefing_prompt(report_date, rss_items), use_search_grounding=True)
+    print("2/3 Generating verified daily briefing (Gemini -> OpenAI-compatible -> RSS fallback)...")
+    briefing_md = generate_with_llm(
+        build_briefing_prompt(report_date, rss_items),
+        gemini_key=gemini_key,
+        openai_key=openai_key,
+        openai_base_url=openai_base_url,
+        openai_model=openai_model,
+        use_search_grounding=True,
+    )
+    used_rss_fallback = False
+    if not briefing_md:
+        used_rss_fallback = True
+        print("    All LLM providers unavailable; generating RSS-only fallback briefing.")
+        briefing_md = build_rss_fallback_briefing(report_date, rss_items)
+
     report_out.write_text(briefing_md.strip() + "\n", encoding="utf-8")
     print(f"    Saved report: {report_out}")
 
     print("3/3 Generating 60-90s storyboard JSON and YouTube metadata...")
-    raw_json = call_gemini(api_key, build_storyboard_prompt(report_date, briefing_md), expect_json=True)
-    parsed = extract_json_object(raw_json)
-    storyboard = parsed.get("storyboard")
-    yt_meta = parsed.get("youtube_meta")
-    if not storyboard or not storyboard.get("scenes"):
-        raise RuntimeError(f"Invalid storyboard JSON returned by Gemini: {raw_json[:400]}")
+    storyboard = None
+    yt_meta = None
+    if not used_rss_fallback:
+        raw_json = generate_with_llm(
+            build_storyboard_prompt(report_date, briefing_md),
+            gemini_key=gemini_key,
+            openai_key=openai_key,
+            openai_base_url=openai_base_url,
+            openai_model=openai_model,
+            expect_json=True,
+        )
+        if raw_json:
+            try:
+                parsed = extract_json_object(raw_json)
+                if parsed.get("storyboard", {}).get("scenes"):
+                    storyboard = parsed["storyboard"]
+                    yt_meta = parsed.get("youtube_meta")
+            except Exception as exc:
+                print(f"::warning::Failed to parse LLM storyboard JSON ({exc}); falling back to RSS storyboard.", file=sys.stderr)
+
+    if not storyboard:
+        print("    Using deterministic RSS fallback storyboard & YouTube metadata.")
+        storyboard, fallback_meta = build_rss_fallback_storyboard(report_date, rss_items)
+        if not yt_meta or not yt_meta.get("title"):
+            yt_meta = fallback_meta
+
     if not yt_meta or not yt_meta.get("title"):
         yt_meta = {
             "title": f"硅谷 AI 前沿每日情报 {report_date} #Shorts",
