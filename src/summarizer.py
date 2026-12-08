@@ -328,7 +328,7 @@ def summarize_news(
                 model,
             )
             return text, f"OpenAI ({model})"
-    except (urllib.error.URLError, RuntimeError, KeyError, ValueError) as exc:
+    except (urllib.error.URLError, TimeoutError, OSError, RuntimeError, KeyError, ValueError) as exc:
         logger.error("AI summarization failed (%s/%s): %s", provider, model, exc)
         return (
             build_fallback_summary(news_by_category, config, f"AI 调用失败: {exc}"),

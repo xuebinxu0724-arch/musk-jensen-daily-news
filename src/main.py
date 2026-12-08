@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .config import load_config
 from .fetcher import fetch_all_news
-from .gdrive_uploader import upload_report_to_gdrive
+from .gdrive_uploader import upload_daily_media_to_gdrive, upload_report_to_gdrive
 from .mailer import send_email_report
 from .reporter import render_report_markdown, save_report, update_readme_index
 from .storyboard import PublishCopy, generate_storyboard
@@ -276,6 +276,15 @@ def main(argv: list[str] | None = None) -> int:
                 content=report_md,
                 config=config,
             )
+            media_assets: list[tuple[Path, str]] = []
+            if video_generated and video_path is not None:
+                media_assets.append((video_path, f"{report_date}-马斯克与黄仁勋每日简报-竖屏-配音版.mp4"))
+            if cover_generated and cover_path is not None:
+                media_assets.append((cover_path, f"{report_date}-视频号封面.jpg"))
+            if publish_copy is not None and args.wechat_copy_out:
+                media_assets.append((Path(args.wechat_copy_out), f"{report_date}-视频号发布文案.txt"))
+            if media_assets:
+                upload_daily_media_to_gdrive(media_assets, config=config)
         except Exception as exc:  # noqa: BLE001
             logger.error("Google Drive upload failed: %s", exc)
             had_error = True

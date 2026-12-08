@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import json
 import logging
+import mimetypes
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from pathlib import Path
 
 from .config import AppConfig
 
@@ -223,3 +225,128 @@ def upload_report_to_gdrive(
         "GDRIVE_CLIENT_ID/GDRIVE_CLIENT_SECRET/GDRIVE_REFRESH_TOKEN). Skipping Drive upload."
     )
     return False
+
+
+def _guess_mime(path: Path) -> str:
+    ext = path.suffix.lower()
+    if ext == ".mp4":
+        return "video/mp4"
+    if ext in {".jpg", ".jpeg"}:
+        return "image/jpeg"
+    if ext == ".png":
+        return "image/png"
+    if ext == ".txt":
+        return "text/plain; charset=utf-8"
+    if ext == ".md":
+        return "text/markdown"
+    return mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+
+
+def _upload_file_via_oauth_resumable(
+    access_token: str,
+    local_path: Path,
+    drive_filename: str,
+    folder_id: str,
+    content_mime: str | None = None,
+) -> dict:
+    content_bytes = local_path.read_bytes()
+    mime = content_mime or _guess_mime(local_path)
+    existing_id = _find_existing_file_id(access_token, drive_filename, folder_id)
+
+    metadata: dict = {"name": drive_filename}
+    if existing_id:
+        init_url = (
+            f"https://www.googleapis.com/upload/drive/v3/files/{existing_id}"
+            "?uploadType=resumable&fields=id,name,webViewLink"
+        )
+        init_method = "PATCH"
+    else:
+        metadata["parents"] = [folder_id]
+        init_url = (
+            "https://www.googleapis.com/upload/drive/v3/files"
+            "?uploadType=resumable&fields=id,name,webViewLink"
+        )
+        init_method = "POST"
+
+    meta_bytes = json.dumps(metadata, ensure_ascii=False).encode("utf-8")
+    init_req = urllib.request.Request(
+        init_url,
+        data=meta_bytes,
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json; charset=UTF-8",
+            "X-Upload-Content-Type": mime,
+            "X-Upload-Content-Length": str(len(content_bytes)),
+        },
+        method=init_method,
+    )
+    try:
+        with urllib.request.urlopen(init_req, timeout=45) as resp:
+            upload_url = resp.headers.get("Location") or resp.headers.get("location")
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")[:500]
+        raise RuntimeError(
+            f"Google Drive resumable init failed for {drive_filename} (HTTP {exc.code}): {err_body}"
+        ) from exc
+
+    if not upload_url:
+        raise RuntimeError(f"Google Drive resumable init missing Location header for {drive_filename}")
+
+    put_req = urllib.request.Request(
+        upload_url,
+        data=content_bytes,
+        headers={
+            "Content-Type": mime,
+            "Content-Length": str(len(content_bytes)),
+        },
+        method="PUT",
+    )
+    try:
+        with urllib.request.urlopen(put_req, timeout=300) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")[:500]
+        raise RuntimeError(
+            f"Google Drive media upload failed for {drive_filename} (HTTP {exc.code}): {err_body}"
+        ) from exc
+
+
+def upload_daily_media_to_gdrive(
+    assets: list[tuple[Path, str]],
+    config: AppConfig,
+) -> int:
+    """Upload daily media assets (MP4, cover JPG, WeChat copy TXT) via Drive OAuth2 API.
+
+    Updates existing same-named files in-place to avoid duplicates. Returns uploaded count.
+    """
+    if not (
+        config.gdrive_client_id
+        and config.gdrive_client_secret
+        and config.gdrive_refresh_token
+        and config.gdrive_folder_id
+    ):
+        return 0
+
+    existing_assets = [(path, name) for path, name in assets if path.is_file()]
+    if not existing_assets:
+        return 0
+
+    access_token = _get_oauth_access_token(config)
+    uploaded = 0
+    for local_path, drive_filename in existing_assets:
+        size_mb = local_path.stat().st_size / (1024 * 1024)
+        logger.info(
+            "Uploading %s (%.2f MB) to Google Drive via OAuth2 resumable API...",
+            drive_filename,
+            size_mb,
+        )
+        result = _upload_file_via_oauth_resumable(
+            access_token=access_token,
+            local_path=local_path,
+            drive_filename=drive_filename,
+            folder_id=config.gdrive_folder_id,
+        )
+        logger.info("Google Drive media upload succeeded: %s", result)
+        uploaded += 1
+    return uploaded
+
