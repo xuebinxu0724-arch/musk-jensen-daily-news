@@ -481,6 +481,74 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("<pre ", html_out)
         self.assertIn("#标签", html_out)
 
+    def test_summarizer_timeout_fallback(self) -> None:
+        cfg_gemini = _make_config(gemini_api_key="fake-key")
+        item = NewsItem(
+            category_id="musk",
+            category_name="马斯克及旗下公司",
+            tag="SpaceX",
+            title="Starship test flight",
+            link="https://example.com/s",
+            source="SpaceNews",
+            published=datetime(2026, 12, 8, 1, 0, tzinfo=timezone.utc),
+            snippet="",
+        )
+        news = {"musk": [item], "jensen": []}
+        with patch("src.summarizer.call_gemini_with_fallback", side_effect=TimeoutError("read timed out")):
+            summary, engine = summarize_news(news, cfg_gemini, report_date="2026-12-08")
+        self.assertIn("Fallback", engine)
+        self.assertIn("Starship test flight", summary)
+
+    def test_gdrive_media_resumable_upload(self) -> None:
+        from src.gdrive_uploader import upload_daily_media_to_gdrive
+
+        cfg_oauth = _make_config(
+            gdrive_client_id="cid",
+            gdrive_client_secret="csec",
+            gdrive_refresh_token="rtok",
+            gdrive_folder_id="folder123",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            mp4 = Path(tmp) / "video.mp4"
+            jpg = Path(tmp) / "cover.jpg"
+            mp4.write_bytes(b"mp4-bytes")
+            jpg.write_bytes(b"jpg-bytes")
+
+            # Unconfigured skips cleanly
+            self.assertEqual(upload_daily_media_to_gdrive([(mp4, "v.mp4")], _make_config()), 0)
+
+            # First file new (POST), second file existing (PATCH)
+            r_tok = MagicMock()
+            r_tok.__enter__.return_value = io.BytesIO(b'{"access_token": "tok123"}')
+
+            r_find1 = MagicMock()
+            r_find1.__enter__.return_value = io.BytesIO(b'{"files": []}')
+            r_init1 = MagicMock()
+            init1_inner = MagicMock()
+            init1_inner.headers = {"Location": "https://upload.example.com/u1"}
+            r_init1.__enter__.return_value = init1_inner
+            r_put1 = MagicMock()
+            r_put1.__enter__.return_value = io.BytesIO(b'{"id": "f1", "name": "v.mp4"}')
+
+            r_find2 = MagicMock()
+            r_find2.__enter__.return_value = io.BytesIO(b'{"files": [{"id": "old2", "name": "c.jpg"}]}')
+            r_init2 = MagicMock()
+            init2_inner = MagicMock()
+            init2_inner.headers = {"Location": "https://upload.example.com/u2"}
+            r_init2.__enter__.return_value = init2_inner
+            r_put2 = MagicMock()
+            r_put2.__enter__.return_value = io.BytesIO(b'{"id": "old2", "name": "c.jpg"}')
+
+            with patch(
+                "urllib.request.urlopen",
+                side_effect=[r_tok, r_find1, r_init1, r_put1, r_find2, r_init2, r_put2],
+            ) as mock_open:
+                count = upload_daily_media_to_gdrive([(mp4, "v.mp4"), (jpg, "c.jpg")], cfg_oauth)
+            self.assertEqual(count, 2)
+            self.assertEqual(mock_open.call_count, 7)
+            self.assertEqual(mock_open.call_args_list[2].args[0].get_method(), "POST")
+            self.assertEqual(mock_open.call_args_list[5].args[0].get_method(), "PATCH")
+
 
 if __name__ == "__main__":
     unittest.main()
