@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 REPO = "xuebinxu0724-arch/musk-jensen-daily-news"
+WECHAT_LOGIN_URL = "https://channels.weixin.qq.com/login.html"
 WECHAT_CREATE_URL = "https://channels.weixin.qq.com/platform/post/create"
 DEFAULT_PROFILE_DIR = Path.home() / ".wechat-channels-profile"
 DEFAULT_CACHE_DIR = Path.home() / ".cache" / "musk-jensen-wechat"
@@ -275,44 +276,61 @@ def _find_first(page: Any, selectors: list[str], timeout_ms: int = 12000, visibl
 
 
 def _ensure_logged_in(page: Any, wait_seconds: int = 180) -> None:
-    """Open WeChat Channels post creation page and wait for QR scan if not logged in."""
-    page.goto(WECHAT_CREATE_URL, wait_until="domcontentloaded", timeout=60000)
-    time.sleep(2.0)
+    """Open WeChat Channels login or post creation page and wait cleanly for QR scan."""
+    try:
+        page.bring_to_front()
+    except Exception:  # noqa: BLE001
+        pass
 
-    def _on_create_page() -> bool:
-        url = page.url or ""
-        if "/login" in url:
+    def _on_create_page(timeout_ms: int = 1500) -> bool:
+        url = (page.url or "").lower()
+        if "login" in url:
             return False
         upload_input = _find_first(
             page,
             ['input[type="file"][accept*="video"]', 'input[type="file"]'],
-            timeout_ms=1500,
+            timeout_ms=timeout_ms,
             visible=False,
         )
         return upload_input is not None
 
-    if _on_create_page():
-        print("  ✓ 已复用本机视频号助手登录态，免扫码！")
-        return
+    existing_cookies = []
+    try:
+        existing_cookies = page.context.cookies("https://channels.weixin.qq.com")
+    except Exception:  # noqa: BLE001
+        existing_cookies = []
 
-    print("\n📱 请用手机微信（或视频号助手 App）扫描浏览器中的二维码登录...")
-    print(f"   （最多等待 {wait_seconds} 秒，登录完成后会自动继续）")
+    if existing_cookies:
+        page.goto(WECHAT_CREATE_URL, wait_until="domcontentloaded", timeout=60000)
+        time.sleep(3.0)
+        if _on_create_page(timeout_ms=2500):
+            print("  ✓ 已复用本机视频号助手登录态，免扫码！")
+            return
+
+    # Explicitly navigate to official QR login page so WeChat renders the login QR cleanly.
+    if "login" not in (page.url or "").lower():
+        page.goto(WECHAT_LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
+        time.sleep(2.0)
+
+    print(f"\n🌐 已打开视频号登录页：{page.url}")
+    print("📱 请用手机微信（或视频号助手 App）扫描 Chrome 窗口中的二维码登录...")
+    print(f"   （最多等待 {wait_seconds} 秒，扫码确认后会自动跳转并继续）")
+
     deadline = time.monotonic() + wait_seconds
     while time.monotonic() < deadline:
-        if _on_create_page():
-            print("  ✓ 登录成功！登录态已自动保存在本机，下次免扫码。")
-            return
-        # If WeChat redirected to dashboard home after login, jump to post/create.
-        if "channels.weixin.qq.com/platform" in (page.url or "") and "/login" not in (page.url or ""):
-            if "/post/create" not in (page.url or ""):
+        url = (page.url or "").lower()
+        # Once WeChat redirects away from login.html into /platform, login has succeeded!
+        if url.startswith("https://channels.weixin.qq.com/platform") and "login" not in url:
+            time.sleep(1.5)
+            if "/post/create" not in url:
                 page.goto(WECHAT_CREATE_URL, wait_until="domcontentloaded", timeout=60000)
-                time.sleep(2.0)
-                if _on_create_page():
-                    print("  ✓ 登录成功！登录态已自动保存在本机，下次免扫码。")
-                    return
+                time.sleep(2.5)
+            if _on_create_page(timeout_ms=5000):
+                print("  ✓ 登录成功！登录态已自动保存在本机，下次免扫码。")
+                return
         time.sleep(1.5)
 
-    raise TimeoutError("等待微信扫码登录超时，请重新运行脚本扫码。")
+    raise TimeoutError(f"等待微信扫码登录超时（当前页面: {page.url}），请重新运行脚本扫码。")
 
 
 def _wait_video_ready(page: Any, timeout_seconds: int = 180) -> bool:
@@ -563,7 +581,7 @@ def publish_single_asset(
     input("完成后按 Enter 键继续/关闭浏览器... ")
 
 
-def launch_browser_context(profile_dir: Path, wechat_direct: bool = True) -> tuple[Any, Any]:
+def launch_browser_context(profile_dir: Path, no_proxy: bool = False) -> tuple[Any, Any]:
     """Launch persistent local Chrome (fallback to Playwright Chromium)."""
     from playwright.sync_api import sync_playwright
 
@@ -574,23 +592,17 @@ def launch_browser_context(profile_dir: Path, wechat_direct: bool = True) -> tup
         "--disable-blink-features=AutomationControlled",
         "--no-first-run",
         "--no-default-browser-check",
+        "--window-size=1360,900",
     ]
-    if wechat_direct:
-        # Keep GitHub downloads on system proxy while routing domestic WeChat domains directly
-        # to avoid foreign-IP login risk alerts when a local proxy (e.g. pon) is enabled.
-        launch_args.append("--proxy-bypass-list=*.weixin.qq.com;*.qq.com;channels.weixin.qq.com")
-
-    env_clean = dict(os.environ)
-    if wechat_direct:
-        for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
-            env_clean.pop(key, None)
+    if no_proxy:
+        launch_args.append("--no-proxy-server")
 
     kwargs: dict[str, Any] = {
         "user_data_dir": str(profile_dir),
         "headless": False,
-        "viewport": {"width": 1360, "height": 900},
+        "no_viewport": True,
+        "ignore_default_args": ["--enable-automation"],
         "args": launch_args,
-        "env": env_clean,
     }
 
     try:
@@ -655,9 +667,9 @@ def main() -> int:
         help=f"下载素材缓存目录（默认 {DEFAULT_CACHE_DIR}）",
     )
     parser.add_argument(
-        "--use-proxy-for-wechat",
+        "--no-proxy",
         action="store_true",
-        help="让视频号页面也走当前终端代理（默认直连腾讯服务器以防异地风控）",
+        help="强制 Chrome 完全直连（忽略系统代理；默认跟随 macOS 系统网络/规则分流）",
     )
     args = parser.parse_args()
 
@@ -665,7 +677,7 @@ def main() -> int:
     series_list = ["musk", "sv-ai"] if args.series == "all" else [args.series]
 
     if args.login_only:
-        pw, context = launch_browser_context(args.profile_dir, wechat_direct=not args.use_proxy_for_wechat)
+        pw, context = launch_browser_context(args.profile_dir, no_proxy=args.no_proxy)
         try:
             page = context.pages[0] if context.pages else context.new_page()
             _ensure_logged_in(page)
@@ -688,7 +700,7 @@ def main() -> int:
             )
         )
 
-    pw, context = launch_browser_context(args.profile_dir, wechat_direct=not args.use_proxy_for_wechat)
+    pw, context = launch_browser_context(args.profile_dir, no_proxy=args.no_proxy)
     try:
         page = context.pages[0] if context.pages else context.new_page()
         for asset in assets:
