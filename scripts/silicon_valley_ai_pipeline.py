@@ -137,7 +137,7 @@ def call_gemini(
     use_search_grounding: bool = False,
     expect_json: bool = False,
 ) -> str:
-    models = ["gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-flash-latest"]
+    models = ["gemini-flash-lite-latest", "gemini-flash-latest"]
     discovered = list_available_gemini_flash_models(api_key, exclude=set(models))
     models.extend(discovered[:3])
     last_err: Exception | None = None
@@ -535,9 +535,9 @@ def build_storyboard_prompt(report_date: str, briefing_md: str) -> str:
 1. 精选 **1–2 个最有反差、影响最大或与开发者/行业最相关** 的核心事件深挖，不要流水账堆砌全部新闻。
 2. 前 3 秒直接抛反差、悬念或关键数字，禁止寒暄。
 3. 把专业黑话翻译成生活化类比，讲清“是什么、为什么重要、对谁有影响”，严格忠于早报事实，绝不夸大或绝对化。
-4. 每句 `spoken` 口播严格控制在 **14–24 个汉字**，全部台词总字数严格控制在 **230–290 字**（确保 65–85 秒讲完）；`spoken` 里英文缩写可直接写，数字写成中文读法更自然（如 `3.4%` 写 `百分之三点四`），而 `html` 字幕中保持直观数字并用 `<span class="kw-gold">`/`<span class="kw-red">`/`<span class="kw-cyan">`/`<span class="kw-green">` 高亮核心词。
+4. **节奏与时长硬指标**：设计 **6 到 7 个场景**，每个场景严格写 **3 句** `lines`（结尾投票场景 2 句），全片共 **18–21 句**、每句 `spoken` 约 **16–22 个汉字**、全片口播总字数 **360–440 字**（在 `+14%` 语速下刚好 **60–80 秒**，不要短于 55 秒也不要超过 88 秒）；`spoken` 里英文缩写可直接写，数字写成中文读法更自然（如 `3.4%` 写 `百分之三点四`），而 `html` 字幕中保持直观数字并用 `<span class="kw-gold">`/`<span class="kw-red">`/`<span class="kw-cyan">`/`<span class="kw-green">` 高亮核心词。
 5. **语言要求**：所有画面标题、卡片正文（`body`/`bullets`/`option_a`/`option_b`/`cta`）、字幕与口播**必须全部使用简体中文**（仅公司名/模型名如 OpenAI、Claude、Gemini、NVIDIA 等专有名词保留英文），严禁把整句英文新闻标题直接放上画面！
-6. 设计 **5 到 6 个场景**，每个场景选择最合适的 `layout`：
+6. 每个场景从以下 5 种 `layout` 中选择最贴合内容的一种：
    - `"split_vs"`: `data` = `{{"left_label","left_value","left_sub","right_label","right_value","right_sub"}}`
    - `"stat_hero"`: `data` = `{{"stat_label","stat_value","stat_sub","bullets":["...","..."]}}`
    - `"benchmark_bar"`: `data` = `{{"bar_label","bar_value","percent":35,"bar_note","cards":[{{"label","title","value"}}]}}`
