@@ -38,13 +38,24 @@ RSS_QUERIES = [
     ("NVIDIA / AI Ecosystem", "https://news.google.com/rss/search?q=(NVIDIA+OR+Perplexity+OR+Mistral+OR+\"Hugging+Face\"+OR+Groq)+AI+when:2d&hl=en-US&gl=US&ceid=US:en"),
 ]
 
+RSS_FALLBACK_ZH_QUERIES = [
+    ("OpenAI / Anthropic", "https://news.google.com/rss/search?q=(OpenAI+OR+Anthropic+OR+Claude+OR+GPT)+AI+when:2d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans"),
+    ("Google DeepMind / Gemini", "https://news.google.com/rss/search?q=(DeepMind+OR+Gemini+OR+谷歌AI)+when:2d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans"),
+    ("Meta / 微软 / xAI", "https://news.google.com/rss/search?q=(Meta+AI+OR+微软+AI+OR+xAI+OR+Grok)+when:2d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans"),
+    ("英伟达 / AI 算力", "https://news.google.com/rss/search?q=(英伟达+OR+NVIDIA+OR+大模型+OR+AI芯片)+when:2d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans"),
+]
 
-def fetch_rss_items(lookback_hours: int = 48, max_per_feed: int = 8) -> list[dict]:
+
+def fetch_rss_items(
+    lookback_hours: int = 48,
+    max_per_feed: int = 8,
+    queries: list[tuple[str, str]] | None = None,
+) -> list[dict]:
     cutoff = datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
     seen: set[str] = set()
     items: list[dict] = []
 
-    for group, url in RSS_QUERIES:
+    for group, url in (queries or RSS_QUERIES):
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; SiliconValleyAIBot/1.0)"})
         try:
             with urllib.request.urlopen(req, timeout=20) as resp:
@@ -89,6 +100,36 @@ def fetch_rss_items(lookback_hours: int = 48, max_per_feed: int = 8) -> list[dic
     return items
 
 
+def list_available_gemini_flash_models(api_key: str, exclude: set[str]) -> list[str]:
+    """Query Gemini /v1beta/models to discover available generateContent flash models."""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models?key={urllib.parse.quote(api_key)}"
+    req = urllib.request.Request(url, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:
+        print(f"Warning: could not list Gemini models for fallback: {exc}", file=sys.stderr)
+        return []
+
+    skip_tokens = ("image", "tts", "audio", "embedding", "robotics", "computer-use", "live", "omni")
+    candidates: list[str] = []
+    for entry in data.get("models") or []:
+        methods = entry.get("supportedGenerationMethods") or []
+        if "generateContent" not in methods:
+            continue
+        name = (entry.get("name") or "").removeprefix("models/")
+        lower = name.lower()
+        if not name or name in exclude:
+            continue
+        if "gemini" not in lower or "flash" not in lower:
+            continue
+        if any(tok in lower for tok in skip_tokens):
+            continue
+        candidates.append(name)
+    candidates.sort(reverse=True)
+    return candidates
+
+
 def call_gemini(
     api_key: str,
     prompt: str,
@@ -96,7 +137,9 @@ def call_gemini(
     use_search_grounding: bool = False,
     expect_json: bool = False,
 ) -> str:
-    models = ["gemini-2.5-flash", "gemini-flash-latest", "gemini-flash-lite-latest"]
+    models = ["gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-flash-latest"]
+    discovered = list_available_gemini_flash_models(api_key, exclude=set(models))
+    models.extend(discovered[:3])
     last_err: Exception | None = None
 
     for model in models:
@@ -112,7 +155,7 @@ def call_gemini(
 
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         account_blocked = False
-        for attempt in range(3):
+        for attempt in range(4):
             req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
             try:
                 with urllib.request.urlopen(req, timeout=90) as resp:
@@ -121,20 +164,29 @@ def call_gemini(
                 parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
                 text = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
                 if text:
-                    print(f"Gemini succeeded with model={model} (grounding={use_search_grounding}, json={expect_json})")
+                    grounding_used = "tools" in payload
+                    print(f"Gemini succeeded with model={model} (grounding={grounding_used}, json={expect_json})")
                     return text
             except urllib.error.HTTPError as exc:
                 err_txt = exc.read().decode("utf-8", errors="replace")[:400]
-                last_err = RuntimeError(f"{model} HTTP {exc.code}: {err_txt}")
-                # Fast-fail when account credits are depleted or key is unauthorized
-                if exc.code in {401, 402, 403}:
-                    account_blocked = True
-                    break
-                # If search grounding isn't supported on this model/tier, retry without grounding
-                if use_search_grounding and exc.code == 400:
+                has_tools = "tools" in payload
+                last_err = RuntimeError(f"{model} (grounding={has_tools}) HTTP {exc.code}: {err_txt}")
+                print(f"Warning: {last_err}", file=sys.stderr)
+                # Free-tier AI Studio keys return HTTP 429 (or 400/403) when google_search grounding has 0 quota.
+                # Strip tools immediately and retry the exact same model without grounding before giving up.
+                if has_tools and exc.code in {400, 403, 429}:
+                    print(f"Retrying {model} without google_search grounding...", file=sys.stderr)
                     payload.pop("tools", None)
                     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                     continue
+                if expect_json and exc.code == 400 and "responseMimeType" in payload.get("generationConfig", {}):
+                    payload["generationConfig"].pop("responseMimeType", None)
+                    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                    continue
+                # Fast-fail when account credits are depleted or key itself is unauthorized
+                if exc.code in {401, 402} or (exc.code == 403 and not has_tools):
+                    account_blocked = True
+                    break
                 if exc.code in {429, 500, 502, 503, 504} and attempt < 2:
                     time.sleep(2.5 * (2**attempt))
                     continue
@@ -484,7 +536,8 @@ def build_storyboard_prompt(report_date: str, briefing_md: str) -> str:
 2. 前 3 秒直接抛反差、悬念或关键数字，禁止寒暄。
 3. 把专业黑话翻译成生活化类比，讲清“是什么、为什么重要、对谁有影响”，严格忠于早报事实，绝不夸大或绝对化。
 4. 每句 `spoken` 口播严格控制在 **14–24 个汉字**，全部台词总字数严格控制在 **230–290 字**（确保 65–85 秒讲完）；`spoken` 里英文缩写可直接写，数字写成中文读法更自然（如 `3.4%` 写 `百分之三点四`），而 `html` 字幕中保持直观数字并用 `<span class="kw-gold">`/`<span class="kw-red">`/`<span class="kw-cyan">`/`<span class="kw-green">` 高亮核心词。
-5. 设计 **5 到 6 个场景**，每个场景选择最合适的 `layout`：
+5. **语言要求**：所有画面标题、卡片正文（`body`/`bullets`/`option_a`/`option_b`/`cta`）、字幕与口播**必须全部使用简体中文**（仅公司名/模型名如 OpenAI、Claude、Gemini、NVIDIA 等专有名词保留英文），严禁把整句英文新闻标题直接放上画面！
+6. 设计 **5 到 6 个场景**，每个场景选择最合适的 `layout`：
    - `"split_vs"`: `data` = `{{"left_label","left_value","left_sub","right_label","right_value","right_sub"}}`
    - `"stat_hero"`: `data` = `{{"stat_label","stat_value","stat_sub","bullets":["...","..."]}}`
    - `"benchmark_bar"`: `data` = `{{"bar_label","bar_value","percent":35,"bar_note","cards":[{{"label","title","value"}}]}}`
@@ -569,10 +622,15 @@ def main() -> None:
         use_search_grounding=True,
     )
     used_rss_fallback = False
+    fallback_items = rss_items
     if not briefing_md:
         used_rss_fallback = True
-        print("    All LLM providers unavailable; generating RSS-only fallback briefing.")
-        briefing_md = build_rss_fallback_briefing(report_date, rss_items)
+        print("    All LLM providers unavailable; fetching Chinese RSS feeds for fallback briefing...")
+        zh_items = fetch_rss_items(queries=RSS_FALLBACK_ZH_QUERIES)
+        if zh_items:
+            print(f"    Collected {len(zh_items)} Chinese RSS candidates for fallback.")
+            fallback_items = zh_items
+        briefing_md = build_rss_fallback_briefing(report_date, fallback_items)
 
     report_out.write_text(briefing_md.strip() + "\n", encoding="utf-8")
     print(f"    Saved report: {report_out}")
@@ -600,7 +658,11 @@ def main() -> None:
 
     if not storyboard:
         print("    Using deterministic RSS fallback storyboard & YouTube metadata.")
-        storyboard, fallback_meta = build_rss_fallback_storyboard(report_date, rss_items)
+        if fallback_items is rss_items:
+            zh_items = fetch_rss_items(queries=RSS_FALLBACK_ZH_QUERIES)
+            if zh_items:
+                fallback_items = zh_items
+        storyboard, fallback_meta = build_rss_fallback_storyboard(report_date, fallback_items)
         if not yt_meta or not yt_meta.get("title"):
             yt_meta = fallback_meta
 

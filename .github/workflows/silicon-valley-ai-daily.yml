@@ -2,10 +2,10 @@ name: Daily Silicon Valley AI Video & YouTube Shorts
 
 on:
   schedule:
-    # 避开 GitHub 整点/半点拥堵队列：主触发 北京时间 22:17 (UTC 14:17) + 兜底 北京时间 22:53 (UTC 14:53)
-    # 已内置防重复守卫：当日早报生成后，兜底触发会自动跳过，绝不重复发布
-    - cron: '17 14 * * *'
-    - cron: '53 14 * * *'
+    # 避开 GitHub 整点/半点拥堵队列：主触发 北京时间 22:13 (UTC 14:13) + 兜底 北京时间 22:43 (UTC 14:43)
+    # 已内置防重复守卫 + 跨午夜日期修正：当日早报生成后，兜底触发（即使延迟到次日凌晨）也会自动跳过，绝不重复或提前发布次日早报
+    - cron: '13 14 * * *'
+    - cron: '43 14 * * *'
   workflow_dispatch:
     inputs:
       report_date:
@@ -52,7 +52,14 @@ jobs:
           INPUT_DATE: ${{ inputs.report_date }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          REPORT_DATE="${INPUT_DATE:-$(TZ=Asia/Shanghai date +%Y-%m-%d)}"
+          if [ -n "$INPUT_DATE" ]; then
+            REPORT_DATE="$INPUT_DATE"
+          elif [ "$EVENT_NAME" = "schedule" ]; then
+            # 22:13 / 22:43 晚间定时任务若被 GitHub Actions 延迟到次日 00:00–05:59，仍归属当晚日期，避免误提前生成明天早报
+            REPORT_DATE="$(TZ=Asia/Shanghai date -d '6 hours ago' +%Y-%m-%d)"
+          else
+            REPORT_DATE="$(TZ=Asia/Shanghai date +%Y-%m-%d)"
+          fi
           REPORT_FILE="reports/silicon-valley-ai-${REPORT_DATE}.md"
           mkdir -p /tmp/sv_ai_out
           echo "report_date=${REPORT_DATE}" >> "$GITHUB_OUTPUT"
