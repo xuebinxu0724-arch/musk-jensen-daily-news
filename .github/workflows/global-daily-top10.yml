@@ -1,0 +1,132 @@
+name: Daily Global & Social Top 10 Visual Reports (Vancouver 09:00)
+
+on:
+  schedule:
+    # 兼容温哥华夏令时 (PDT UTC-7 -> 16:00 UTC) 与冬令时 (PST UTC-8 -> 17:00 UTC)，避开整点拥堵并附带兜底触发
+    # 内置温哥华当地时间守卫 + 当日防重复守卫：每天仅在温哥华 09:00 左右精准执行一次
+    - cron: '57 15 * * *'
+    - cron: '57 16 * * *'
+    - cron: '27 17 * * *'
+  workflow_dispatch:
+    inputs:
+      report_date:
+        description: '覆盖日期（YYYY-MM-DD，默认温哥华时间今天）'
+        required: false
+        default: ''
+      skip_gdrive:
+        description: '跳过上传 Google Drive'
+        required: false
+        type: boolean
+        default: false
+      force_rerun:
+        description: '强制重新生成（即使当日归档已存在）'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: global-daily-top10-pipeline
+  cancel-in-progress: false
+
+jobs:
+  daily-top10-reports:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Resolve Vancouver report date and DST / dedup guard
+        id: meta
+        env:
+          INPUT_DATE: ${{ inputs.report_date }}
+          EVENT_NAME: ${{ github.event_name }}
+          FORCE_RERUN: ${{ inputs.force_rerun }}
+        run: |
+          if [ -n "$INPUT_DATE" ]; then
+            REPORT_DATE="$INPUT_DATE"
+          else
+            REPORT_DATE="$(TZ=America/Vancouver date +%Y-%m-%d)"
+          fi
+          VAN_HOUR="$(TZ=America/Vancouver date +%H)"
+          VAN_MIN="$(TZ=America/Vancouver date +%M)"
+          MD_FILE="reports/global-daily-top10-${REPORT_DATE}.md"
+          OUT_DIR="/tmp/global_daily_top10_${REPORT_DATE}"
+          mkdir -p "$OUT_DIR"
+
+          echo "report_date=${REPORT_DATE}" >> "$GITHUB_OUTPUT"
+          echo "md_file=${MD_FILE}" >> "$GITHUB_OUTPUT"
+          echo "out_dir=${OUT_DIR}" >> "$GITHUB_OUTPUT"
+
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            # 仅在温哥华当地时间 >= 08:50 时执行（冬令时 15:57 UTC 为 07:57 PST，自动跳过）
+            TOTAL_MINS=$((10#$VAN_HOUR * 60 + 10#$VAN_MIN))
+            if [ "$TOTAL_MINS" -lt 530 ]; then
+              echo "Vancouver local time is ${VAN_HOUR}:${VAN_MIN} (< 08:50); skipping early DST slot."
+              echo "skip_all=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ -f "$MD_FILE" ]; then
+              echo "Today's dual Top 10 archive (${MD_FILE}) already exists; skipping backup trigger."
+              echo "skip_all=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          elif [ "$FORCE_RERUN" != "true" ] && [ -f "$MD_FILE" ]; then
+            echo "Archive ${MD_FILE} already exists and force_rerun is false; skipping."
+            echo "skip_all=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "skip_all=false" >> "$GITHUB_OUTPUT"
+          echo "Proceeding to generate dual Top 10 reports for ${REPORT_DATE} (Vancouver local: ${VAN_HOUR}:${VAN_MIN})."
+
+      - name: Generate dual interactive HTML reports, package ZIP, and upload to Google Drive
+        if: ${{ steps.meta.outputs.skip_all != 'true' }}
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
+          REPORT_DATE: ${{ steps.meta.outputs.report_date }}
+          OUT_DIR: ${{ steps.meta.outputs.out_dir }}
+          MD_FILE: ${{ steps.meta.outputs.md_file }}
+          SKIP_GDRIVE: ${{ inputs.skip_gdrive }}
+        run: |
+          ARGS=(--date "$REPORT_DATE" --out-dir "$OUT_DIR" --md-out "$MD_FILE")
+          if [ "$SKIP_GDRIVE" != "true" ]; then
+            ARGS+=(--upload-gdrive)
+          fi
+          python3 scripts/global_daily_top10_pipeline.py "${ARGS[@]}"
+          ls -lh "$OUT_DIR"
+
+      - name: Upload dual HTML reports and ZIP as GitHub Actions artifact
+        if: ${{ steps.meta.outputs.skip_all != 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: global-daily-top10-${{ steps.meta.outputs.report_date }}
+          path: ${{ steps.meta.outputs.out_dir }}/*
+          retention-days: 30
+
+      - name: Commit daily Markdown archive (dedup marker)
+        if: ${{ steps.meta.outputs.skip_all != 'true' }}
+        env:
+          REPORT_DATE: ${{ steps.meta.outputs.report_date }}
+          MD_FILE: ${{ steps.meta.outputs.md_file }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$MD_FILE"
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "chore(global-top10): add dual daily report archive for ${REPORT_DATE}"
+            git pull --rebase origin main
+            git push
+          fi
