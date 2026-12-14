@@ -60,20 +60,23 @@ GLOBAL_FEEDS: dict[str, list[tuple[str, str]]] = {
 SOCIAL_FEEDS: dict[str, list[tuple[str, str]]] = {
     "culture": [
         ("BBC Entertainment/Culture", "https://feeds.bbci.co.uk/news/entertainment_and_arts/rss.xml"),
-        ("Culture/Human Interest Global", "https://news.google.com/rss/search?q=(viral+OR+zoo+OR+museum+OR+auction+OR+singer+OR+festival+OR+social+media)+when:2d&hl=en-US&gl=US&ceid=US:en"),
-        ("Culture/Society ZH", "https://news.google.com/rss/search?q=(社会热点+OR+文化+OR+网红+OR+热议+OR+动物园)+when:2d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans"),
+        ("Guardian Culture", "https://www.theguardian.com/culture/rss"),
+        ("Culture/Human Interest Global", "https://news.google.com/rss/search?q=(viral+OR+zoo+OR+museum+OR+auction+OR+festival+OR+social+media+OR+heritage)+when:2d&hl=en-US&gl=US&ceid=US:en"),
     ],
     "health": [
         ("BBC Health", "https://feeds.bbci.co.uk/news/health/rss.xml"),
-        ("Health/Youth Global", "https://news.google.com/rss/search?q=(public+health+OR+clinical+trial+OR+teens+ban+OR+hospital+OR+WHO+OR+medicine)+when:2d&hl=en-US&gl=US&ceid=US:en"),
-        ("Health/Edu ZH", "https://news.google.com/rss/search?q=(公共卫生+OR+医疗+OR+青少年+OR+教育+OR+健康)+when:2d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans"),
+        ("Guardian Society", "https://www.theguardian.com/society/rss"),
+        ("Health/Youth Global", "https://news.google.com/rss/search?q=(public+health+OR+clinical+trial+OR+teens+ban+OR+hospital+OR+WHO+OR+medicine+OR+education)+when:2d&hl=en-US&gl=US&ceid=US:en"),
     ],
     "climate": [
         ("BBC Science/Environment", "https://feeds.bbci.co.uk/news/science_and_environment/rss.xml"),
+        ("Guardian Environment", "https://www.theguardian.com/environment/rss"),
         ("Climate/Disaster Global", "https://news.google.com/rss/search?q=(storm+OR+earthquake+OR+flood+OR+wildfire+OR+air+pollution+OR+El+Nino+OR+climate)+when:2d&hl=en-US&gl=US&ceid=US:en"),
     ],
     "livelihood": [
-        ("Livelihood ZH", "https://news.google.com/rss/search?q=(民生+OR+就业+OR+交通+OR+粮食+OR+养老+OR+保障)+when:2d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans"),
+        ("Livelihood/Housing Global", "https://news.google.com/rss/search?q=(housing+crisis+OR+cost+of+living+OR+airline+passengers+OR+rail+strike+OR+pension+OR+labor+market+OR+food+prices)+when:2d&hl=en-US&gl=US&ceid=US:en"),
+        ("Guardian Life & Style", "https://www.theguardian.com/lifeandstyle/rss"),
+        ("China Social/Livelihood ZH", "https://news.google.com/rss/search?q=(社会热点+OR+民生+OR+公共卫生+OR+文化)+when:2d&hl=zh-CN&gl=CN&ceid=CN:zh-Hans"),
     ],
 }
 
@@ -306,6 +309,49 @@ def build_global_prompt(report_date: str, pool: dict[str, list[dict]]) -> str:
 """
 
 
+CHINA_REGION_KEYWORDS = (
+    "中国", "中华", "全国", "国内", "内地",
+    "北京", "上海", "广州", "深圳", "杭州", "成都", "西安", "重庆", "武汉", "南京", "天津",
+    "香港", "澳门", "台湾", "穗港澳", "粤港澳", "大湾区", "长三角", "京津冀",
+    "春运", "医保", "交通运输部", "卫健委", "教育部", "文旅部", "人民政府", "泰康",
+    "新华网", "新华社", "中新网", "中国新闻网", "中国科技网", "中国经营网",
+    "人民网", "央视", "澎湃", "财新", "界面新闻", "证券时报", "光明日报", "环球时报",
+)
+
+CHINA_REGION_EN_PATTERNS = (
+    r"\bchina\b", r"\bchinese\b", r"\bbeijing\b", r"\bshanghai\b",
+    r"\bguangzhou\b", r"\bshenzhen\b", r"\bhong kong\b", r"\btaiwan\b",
+    r"\bmacau\b", r"\bxinhua\b",
+)
+
+
+def is_china_item(item: dict) -> bool:
+    """Detect whether a candidate or generated news item is China-focused."""
+    region = str(item.get("region") or "").strip().lower()
+    if region in {"china", "cn", "zh", "中国"}:
+        return True
+    if item.get("isChina") is True:
+        return True
+
+    text_parts = [
+        str(item.get("title") or ""),
+        str(item.get("summary") or ""),
+        str(item.get("metric") or ""),
+        str(item.get("source") or ""),
+    ]
+    for s in item.get("sources") or []:
+        if isinstance(s, dict):
+            text_parts.append(str(s.get("name") or ""))
+    blob = " ".join(text_parts)
+
+    if any(kw in blob for kw in CHINA_REGION_KEYWORDS):
+        return True
+    lower = blob.lower()
+    if any(re.search(pat, lower) for pat in CHINA_REGION_EN_PATTERNS):
+        return True
+    return False
+
+
 def build_social_prompt(report_date: str, pool: dict[str, list[dict]]) -> str:
     cand_text = format_candidates_for_prompt(pool)
     return f"""你是一位资深全球社会民生新闻主编。今天是 {report_date}（温哥华时间）。
@@ -315,7 +361,12 @@ def build_social_prompt(report_date: str, pool: dict[str, list[dict]]) -> str:
 - "culture"（人文与文化：动物暖闻、文化人物、艺术奇闻、社交文化热点）
 - "health"（健康与青少年：公共卫生、医疗突破、青少年保护立法、教育）
 - "climate"（气候与环境：极端天气、自然灾害、空气质量与生态）
-- "livelihood"（民生基建：就业、交通出行、粮食、养老与社会保障）
+- "livelihood"（民生基建：就业、住房、生活成本、交通出行、粮食、养老与社会保障）
+
+【地域均衡硬性规定（必须严格遵守，违反视为不合格）】：
+- 本榜为「全球视野」社会热点榜，涉及中国（含中国大陆、港澳台及中国国内政策、展会、地方民生）的新闻**严格不得超过 2 条**（0–2 条均可，最多 2 条）。
+- 其余**至少 8 条**必须精选自欧洲、北美、日韩、东南亚、澳新、拉美、中东、非洲或全球跨国社会民生议题，覆盖至少 4 个不同国家或地区，严禁扎堆中国国内新闻。
+- 每条必须如实填写 `"region"` 字段：发生地/主体为中国填 `"china"`，其余国家或全球议题填 `"global"`。
 
 输出严格的 JSON 对象，结构如下：
 {{
@@ -326,8 +377,9 @@ def build_social_prompt(report_date: str, pool: dict[str, list[dict]]) -> str:
     {{
       "rank": 1,
       "category": "culture|health|climate|livelihood",
+      "region": "global|china",
       "heat": 99,
-      "timeLabel": "12月11日",
+      "timeLabel": "12月13日",
       "title": "精炼中文社会新闻主标题（22-36字）",
       "summary": "2-3句客观事实摘要（80-130字）",
       "metric": "关键指标短签（10-18字）",
@@ -340,8 +392,8 @@ def build_social_prompt(report_date: str, pool: dict[str, list[dict]]) -> str:
 }}
 
 要求：
-1. pulses 必须恰好 4 条，提炼今天最受关注的社会与民生焦点。
-2. items 必须恰好 10 条，按社会热度和讨论度从 1 到 10 降序排列，不得重复。
+1. pulses 必须恰好 4 条，提炼今天全球最受关注的社会与民生焦点。
+2. items 必须恰好 10 条，按全球社会热度和讨论度从 1 到 10 降序排列，不得重复；其中中国相关新闻**最多 2 条**。
 3. 每条 sources 至少包含 1 个来自下方候选池的真实 URL，严禁杜撰 URL。
 4. 全部使用简体中文撰写，客观、克制、有温度。
 
@@ -355,18 +407,29 @@ def build_deterministic_fallback(
     pool: dict[str, list[dict]],
     quotas: dict[str, int],
     default_categories: list[str],
+    max_china_items: int | None = None,
 ) -> dict:
     """Guarantee a valid 10-item report even if no LLM API is available."""
     selected: list[dict] = []
     used_links: set[str] = set()
+    china_count = 0
+
+    def can_add(entry: dict) -> bool:
+        if entry["link"] in used_links:
+            return False
+        if max_china_items is not None and is_china_item(entry) and china_count >= max_china_items:
+            return False
+        return True
 
     for cat, count in quotas.items():
         for entry in pool.get(cat, []):
             if len([x for x in selected if x["category"] == cat]) >= count:
                 break
-            if entry["link"] in used_links:
+            if not can_add(entry):
                 continue
             used_links.add(entry["link"])
+            if is_china_item(entry):
+                china_count += 1
             selected.append(entry)
 
     # Top up to 10 from any remaining items
@@ -374,9 +437,11 @@ def build_deterministic_fallback(
         for entry in pool.get(cat, []):
             if len(selected) >= 10:
                 break
-            if entry["link"] in used_links:
+            if not can_add(entry):
                 continue
             used_links.add(entry["link"])
+            if is_china_item(entry):
+                china_count += 1
             selected.append(entry)
 
     items = []
@@ -385,6 +450,7 @@ def build_deterministic_fallback(
             {
                 "rank": i,
                 "category": entry["category"],
+                "region": "china" if is_china_item(entry) else "global",
                 "heat": max(78, 99 - i * 2),
                 "timeLabel": entry.get("published") or report_date,
                 "title": entry["title"],
@@ -415,8 +481,9 @@ def normalize_report_data(
     valid_categories: list[str],
     strict_quotas: dict[str, int] | None,
     report_date: str,
+    max_china_items: int | None = None,
 ) -> dict:
-    """Validate and repair LLM JSON output so the rendered HTML is always rock-solid."""
+    """Validate and repair LLM JSON output so rendered reports always satisfy quotas and caps."""
     items = raw.get("items") if isinstance(raw, dict) else None
     if not isinstance(items, list) or len(items) == 0:
         return build_deterministic_fallback(
@@ -424,6 +491,7 @@ def normalize_report_data(
             fallback_pool,
             strict_quotas or {c: 3 for c in valid_categories},
             valid_categories,
+            max_china_items=max_china_items,
         )
 
     cleaned: list[dict] = []
@@ -452,22 +520,40 @@ def normalize_report_data(
         if tone not in {"error", "success", "warning"}:
             tone = "warning"
 
-        cleaned.append(
-            {
-                "id": f"item_{idx}",
-                "rank": idx,
-                "category": cat,
-                "heat": int(it.get("heat") or max(80, 100 - idx * 2)),
-                "timeLabel": str(it.get("timeLabel") or report_date),
-                "title": str(it.get("title") or "热点新闻").strip(),
-                "summary": str(it.get("summary") or "").strip(),
-                "metric": str(it.get("metric") or "热点聚焦").strip(),
-                "metricTone": tone,
-                "impact": str(it.get("impact") or "").strip(),
-                "signals": signals,
-                "sources": valid_sources,
-            }
-        )
+        entry_obj = {
+            "id": f"item_{idx}",
+            "rank": idx,
+            "category": cat,
+            "region": str(it.get("region") or "").strip().lower(),
+            "heat": int(it.get("heat") or max(80, 100 - idx * 2)),
+            "timeLabel": str(it.get("timeLabel") or report_date),
+            "title": str(it.get("title") or "热点新闻").strip(),
+            "summary": str(it.get("summary") or "").strip(),
+            "metric": str(it.get("metric") or "热点聚焦").strip(),
+            "metricTone": tone,
+            "impact": str(it.get("impact") or "").strip(),
+            "signals": signals,
+            "sources": valid_sources,
+        }
+        entry_obj["region"] = "china" if is_china_item(entry_obj) else "global"
+        cleaned.append(entry_obj)
+
+    def make_fallback_item(entry: dict, cat: str, rank_num: int) -> dict:
+        return {
+            "id": f"fill_{cat}_{rank_num}",
+            "rank": rank_num,
+            "category": cat,
+            "region": "china" if is_china_item(entry) else "global",
+            "heat": max(80, 96 - rank_num * 2),
+            "timeLabel": entry.get("published") or report_date,
+            "title": entry["title"],
+            "summary": f"{entry['source']} 最新报道：{entry['title']}。",
+            "metric": f"信源 · {entry['source'][:14]}",
+            "metricTone": "warning",
+            "impact": "该条为当日实时补充的一手国际报道，建议点击原链接查看详细内容。",
+            "signals": [f"发布时间：{entry.get('published') or report_date}"],
+            "sources": [{"name": entry["source"], "url": entry["link"]}],
+        }
 
     # Enforce strict category quotas for custom-weight global board if needed
     if strict_quotas:
@@ -478,7 +564,6 @@ def normalize_report_data(
             if counts[c] < strict_quotas.get(c, 0):
                 kept.append(it)
                 counts[c] += 1
-        # Fill any shortfall from fallback pool
         used_titles = {it["title"] for it in kept}
         for c, req_n in strict_quotas.items():
             for entry in fallback_pool.get(c, []):
@@ -487,26 +572,46 @@ def normalize_report_data(
                 if entry["title"] in used_titles:
                     continue
                 used_titles.add(entry["title"])
-                kept.append(
-                    {
-                        "id": f"fill_{c}_{counts[c]}",
-                        "rank": len(kept) + 1,
-                        "category": c,
-                        "heat": max(80, 96 - len(kept) * 2),
-                        "timeLabel": entry.get("published") or report_date,
-                        "title": entry["title"],
-                        "summary": f"{entry['source']} 最新报道：{entry['title']}。",
-                        "metric": f"信源 · {entry['source'][:14]}",
-                        "metricTone": "warning",
-                        "impact": "该条为当日实时补充的一手快讯，建议点击原链接查看详细数据。",
-                        "signals": [f"发布时间：{entry.get('published') or report_date}"],
-                        "sources": [{"name": entry["source"], "url": entry["link"]}],
-                    }
-                )
+                kept.append(make_fallback_item(entry, c, len(kept) + 1))
                 counts[c] += 1
         cleaned = kept[:10]
     else:
-        cleaned = cleaned[:10]
+        # Enforce hard China-item cap (e.g., max 2 China items in global social Top 10)
+        if max_china_items is not None:
+            kept = []
+            china_used = 0
+            used_urls = set()
+            used_titles = set()
+            for it in cleaned:
+                if len(kept) >= 10:
+                    break
+                if is_china_item(it):
+                    if china_used >= max_china_items:
+                        continue
+                    china_used += 1
+                kept.append(it)
+                used_titles.add(it["title"])
+                for s in it.get("sources") or []:
+                    used_urls.add(s.get("url"))
+
+            # Top up to 10 strictly with non-China international stories from fallback_pool
+            if len(kept) < 10:
+                for cat in valid_categories:
+                    for entry in fallback_pool.get(cat, []):
+                        if len(kept) >= 10:
+                            break
+                        if is_china_item(entry):
+                            continue
+                        if entry["link"] in used_urls or entry["title"] in used_titles:
+                            continue
+                        used_urls.add(entry["link"])
+                        used_titles.add(entry["title"])
+                        kept.append(make_fallback_item(entry, cat, len(kept) + 1))
+            cleaned = kept[:10]
+            final_china = sum(1 for it in cleaned if is_china_item(it))
+            print(f"Geographic cap enforced: China items = {final_china}/{len(cleaned)} (max={max_china_items})")
+        else:
+            cleaned = cleaned[:10]
 
     for i, it in enumerate(cleaned, start=1):
         it["id"] = f"n{i}"
@@ -792,6 +897,7 @@ def main() -> None:
         valid_categories=["culture", "health", "climate", "livelihood"],
         strict_quotas=None,
         report_date=report_date,
+        max_china_items=2,
     )
 
     out_dir = Path(args.out_dir)
@@ -819,9 +925,9 @@ def main() -> None:
         report_date=report_date,
         weekday_zh=weekday_zh,
         heading="全球社会热点新闻 Top 10",
-        subtitle="聚焦人文文化、健康与青少年、气候环境与民生基建",
+        subtitle="全球视野（中国新闻严格≤2条）：聚焦人文文化、健康青少年、气候环境与民生基建",
         impact_heading="社会解读",
-        footer_left=f"数据截至 {report_date}（温哥华时间 09:00） · 全球社会热点 Top 10 文本日报",
+        footer_left=f"数据截至 {report_date}（温哥华时间 09:00） · 全球社会热点 Top 10 文本日报（中国新闻≤2条）",
         category_meta={
             "culture": {"label": "人文文化", "short": "人文文化", "showPct": False},
             "health": {"label": "健康青少年", "short": "健康青少年", "showPct": False},
