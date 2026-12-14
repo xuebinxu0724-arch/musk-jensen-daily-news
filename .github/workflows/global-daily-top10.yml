@@ -1,4 +1,4 @@
-name: Daily Global & Social Top 10 Visual Reports (Vancouver 09:00)
+name: Daily Global & Social Top 10 Text Reports (Vancouver 09:00)
 
 on:
   schedule:
@@ -85,9 +85,9 @@ jobs:
           fi
 
           echo "skip_all=false" >> "$GITHUB_OUTPUT"
-          echo "Proceeding to generate dual Top 10 reports for ${REPORT_DATE} (Vancouver local: ${VAN_HOUR}:${VAN_MIN})."
+          echo "Proceeding to generate dual Top 10 text reports for ${REPORT_DATE} (Vancouver local: ${VAN_HOUR}:${VAN_MIN})."
 
-      - name: Generate dual interactive HTML reports, package ZIP, and upload to Google Drive
+      - name: Generate dual text daily reports and upload to Google Drive
         if: ${{ steps.meta.outputs.skip_all != 'true' }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -106,7 +106,7 @@ jobs:
           python3 scripts/global_daily_top10_pipeline.py "${ARGS[@]}"
           ls -lh "$OUT_DIR"
 
-      - name: Upload dual HTML reports and ZIP as GitHub Actions artifact
+      - name: Upload dual text reports as GitHub Actions artifact
         if: ${{ steps.meta.outputs.skip_all != 'true' }}
         uses: actions/upload-artifact@v4
         with:
