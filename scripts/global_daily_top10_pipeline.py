@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Daily Global Top 10 (Custom Weights) & Social Top 10 Interactive HTML Generator + Drive Uploader.
+"""Daily Global Top 10 (Custom Weights) & Social Top 10 Text Report Generator + Drive Uploader.
 
-Generates two self-contained interactive visual HTML daily reports every day:
-  1. Global Hot News Top 10 (Custom Weights):
+Generates clean, device-friendly plain-text and Markdown daily reports every day:
+  1. Global Hot News Top 10 (Custom Weights, .txt):
      - Tech / AI: 4 items (40%)
      - Finance / Markets: 3 items (30%)
      - Geopolitics: 3 items (30%)
-  2. Global Social Hot News Top 10:
+  2. Global Social Hot News Top 10 (.txt):
      - Human-interest & Culture, Public Health & Youth, Climate & Environment, Livelihood
+  3. Combined Daily Dual-Board Digest (.md)
 
-Also packages both standalone dark/light-adaptive HTML files into a daily ZIP archive,
-writes a Markdown summary index, and optionally uploads all files to Google Drive under:
-  全球每日热点新闻榜前十 / 每日交互式日报 / <YYYY-MM-DD>/
+Optionally uploads all text reports directly to Google Drive under:
+  全球每日热点新闻榜前十 / 每日文本日报 / <YYYY-MM-DD>/
 
 Pure Python 3.12 standard library (zero external pip dependencies).
 """
@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import email.utils
-import html
 import json
 import os
 import re
@@ -30,13 +29,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
-import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 TZ_VANCOUVER = ZoneInfo("America/Vancouver")
-DEFAULT_DAILY_ROOT_FOLDER_ID = "19171W8f7qQQOSXKWE8LviEkSZnousIzn"  # 全球每日热点新闻榜前十/每日交互式日报
+DEFAULT_DAILY_ROOT_FOLDER_ID = "19171W8f7qQQOSXKWE8LviEkSZnousIzn"  # 全球每日热点新闻榜前十/每日文本日报
 
 WEEKDAYS_ZH = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
 
@@ -535,375 +533,66 @@ def normalize_report_data(
     return {"pulses": clean_pulses, "items": cleaned}
 
 
-def render_interactive_html(
+def render_text_report(
     *,
     report_date: str,
     weekday_zh: str,
-    page_title: str,
-    badge_text: str,
     heading: str,
     subtitle: str,
-    bar_label: str,
     impact_heading: str,
-    group_btn_label: str,
     footer_left: str,
     category_meta: dict[str, dict],
     data: dict,
-    include_standalone_theme: bool = True,
 ) -> str:
     items = data["items"]
     pulses = data["pulses"]
     total = max(1, len(items))
-    cat_order = list(category_meta.keys())
 
-    # Calculate bar segments
-    bar_legends = []
-    bar_segments = []
-    filter_buttons = [
-        '<button data-filter="all" type="button" class="filter-btn px-3 py-1.5 rounded-xl text-xs font-medium border transition cursor-pointer"></button>'
-    ]
-    for cat in cat_order:
-        meta = category_meta[cat]
+    dist_parts = []
+    for cat, meta in category_meta.items():
         cnt = sum(1 for it in items if it["category"] == cat)
         pct = round(cnt * 100 / total)
-        weight_txt = f"{cnt}条 · {pct}%" if meta.get("showPct") else f"{cnt}条"
-        bar_legends.append(
-            f'<button type="button" data-cat-jump="{cat}" class="inline-flex items-center gap-1.5 text-xs text-[var(--foreground)] hover:underline cursor-pointer">'
-            f'<span class="w-2.5 h-2.5 rounded-sm" style="background-color: var({meta["colorVar"]});"></span>'
-            f'{html.escape(meta["label"])} <span class="font-mono tabular-nums text-[var(--muted-foreground)]">{weight_txt}</span>'
-            f"</button>"
-        )
-        if cnt > 0:
-            bar_segments.append(
-                f'<button type="button" data-cat-jump="{cat}" title="筛选：{html.escape(meta["label"])} ({weight_txt})" '
-                f'class="h-full transition-opacity hover:opacity-80 cursor-pointer" '
-                f'style="width: {pct}%; background-color: var({meta["colorVar"]});"></button>'
-            )
-        filter_buttons.append(
-            f'<button data-filter="{cat}" type="button" class="filter-btn px-3 py-1.5 rounded-xl text-xs font-medium border transition cursor-pointer"></button>'
-        )
-    filter_buttons.append(
-        '<button data-filter="saved" type="button" class="filter-btn px-3 py-1.5 rounded-xl text-xs font-medium border transition cursor-pointer"></button>'
-    )
+        part = f"{meta['label']}（{cnt}条 · {pct}%）" if meta.get("showPct") else f"{meta['label']}（{cnt}条）"
+        dist_parts.append(part)
 
-    tone_class_map = {
-        "error": "text-[var(--error)]",
-        "success": "text-[var(--success)]",
-        "warning": "text-[var(--warning)]",
-        "neutral": "text-[var(--foreground)]",
-    }
-    pulse_cards = []
+    sep_double = "=" * 72
+    sep_single = "-" * 72
+
+    lines = [
+        sep_double,
+        f"【{heading}】",
+        f"日期：{report_date}（{weekday_zh}）｜ 温哥华时间 09:00 自动生成",
+        f"说明：{subtitle}",
+        f"分布：{' ｜ '.join(dist_parts)}",
+        sep_double,
+        "",
+        "【今日核心脉搏】",
+    ]
     for p in pulses[:4]:
-        val_cls = tone_class_map.get(p.get("tone", "neutral"), "text-[var(--foreground)]")
-        pulse_cards.append(
-            '<div class="rounded-xl border border-[var(--card-border)] bg-[var(--background)] px-3 py-2.5">'
-            f'<div class="text-xs text-[var(--muted-foreground)] truncate">{html.escape(p["label"])}</div>'
-            '<div class="mt-0.5 flex items-baseline justify-between gap-2">'
-            f'<span class="text-sm font-bold font-mono tabular-nums {val_cls} truncate">{html.escape(p["value"])}</span>'
-            f'<span class="text-xs text-[var(--muted-foreground)] truncate">{html.escape(p["sub"])}</span>'
-            "</div></div>"
-        )
+        sub_txt = f"（{p['sub']}）" if p.get("sub") else ""
+        lines.append(f"  • {p['label']}：{p['value']}{sub_txt}")
+    lines.append("")
 
-    standalone_css = ""
-    if include_standalone_theme:
-        standalone_css = """  <style>
-    :root {
-      --background: #f8fafc; --content: #ffffff; --card: #ffffff; --sidebar: #f1f5f9;
-      --border: #e2e8f0; --card-border: #e2e8f0; --foreground: #0f172a;
-      --muted-foreground: #64748b; --placeholder: #94a3b8;
-      --primary: #2563eb; --primary-foreground: #ffffff;
-      --secondary: #eff6ff; --secondary-foreground: #1e3a8a;
-      --accent: #f1f5f9; --link: #2563eb;
-      --success: #16a34a; --warning: #d97706; --error: #dc2626;
-      --chart-1: #2563eb; --chart-2: #059669; --chart-3: #dc2626; --chart-4: #d97706;
-    }
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --background: #0b1120; --content: #0f172a; --card: #111827; --sidebar: #0f172a;
-        --border: #1f2937; --card-border: #1f2937; --foreground: #f8fafc;
-        --muted-foreground: #94a3b8; --placeholder: #64748b;
-        --primary: #3b82f6; --primary-foreground: #ffffff;
-        --secondary: #1e293b; --secondary-foreground: #e2e8f0;
-        --accent: #1e293b; --link: #60a5fa;
-        --success: #22c55e; --warning: #f59e0b; --error: #f87171;
-        --chart-1: #60a5fa; --chart-2: #34d399; --chart-3: #f87171; --chart-4: #fbbf24;
-      }
-    }
-  </style>
-"""
-
-    safe_cat_json = json.dumps(category_meta, ensure_ascii=False).replace("</", "<\\/")
-    safe_items_json = json.dumps(items, ensure_ascii=False).replace("</", "<\\/")
-    safe_order_json = json.dumps(cat_order, ensure_ascii=False)
-    safe_md_heading = json.dumps(f"# {heading}（{report_date}）", ensure_ascii=False)
-
-    return f"""<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{html.escape(page_title)} · {html.escape(report_date)}</title>
-  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
-{standalone_css}  <style>
-    .no-scrollbar::-webkit-scrollbar {{ display: none; }}
-    .no-scrollbar {{ -ms-overflow-style: none; scrollbar-width: none; }}
-    .card-transition {{ transition: border-color 180ms ease, opacity 180ms ease; }}
-    .card-transition:hover {{ border-color: var(--primary); }}
-  </style>
-</head>
-<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
-  <div class="max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-7 space-y-5">
-    <header class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 sm:p-6 space-y-4">
-      <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-        <div class="space-y-1.5 min-w-0">
-          <div class="flex flex-wrap items-center gap-2 text-xs text-[var(--muted-foreground)]">
-            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--secondary)] text-[var(--secondary-foreground)] font-medium">
-              <span class="w-1.5 h-1.5 rounded-full bg-[var(--primary)]"></span>
-              {html.escape(badge_text)}
-            </span>
-            <span class="font-mono tabular-nums">{html.escape(report_date)} · {html.escape(weekday_zh)}</span>
-            <span id="readProgressBadge" class="font-mono tabular-nums px-2 py-0.5 rounded-md border border-[var(--border)]">已读 0 / {len(items)}</span>
-          </div>
-          <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-[var(--foreground)]">{html.escape(heading)}</h1>
-          <p class="text-xs sm:text-sm text-[var(--muted-foreground)]">{html.escape(subtitle)}</p>
-        </div>
-        <div class="flex items-center gap-2 shrink-0">
-          <button id="expandAllBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--background)] hover:bg-[var(--secondary)] text-xs font-medium text-[var(--foreground)] transition cursor-pointer">
-            <span id="expandAllLabel">展开全部点评</span>
-          </button>
-          <button id="copyMdBtn" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 text-xs font-medium transition cursor-pointer">
-            <span id="copyMdLabel">复制简报</span>
-          </button>
-        </div>
-      </div>
-
-      <div class="space-y-2 pt-2 border-t border-[var(--card-border)]">
-        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span class="font-medium text-[var(--muted-foreground)]">{html.escape(bar_label)}</span>
-          <div class="flex flex-wrap items-center gap-3">{"".join(bar_legends)}</div>
-        </div>
-        <div class="w-full h-2.5 rounded-full overflow-hidden flex gap-0.5 bg-[var(--background)]">{"".join(bar_segments)}</div>
-      </div>
-
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 pt-1">{"".join(pulse_cards)}</div>
-    </header>
-
-    <section class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-      <div id="filterTabs" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 whitespace-nowrap">
-        {"".join(filter_buttons)}
-      </div>
-      <div class="flex items-center gap-2 shrink-0">
-        <input id="searchInput" type="text" placeholder="搜索关键词、机构或国家..." class="w-full sm:w-52 px-3 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--card)] text-xs text-[var(--foreground)] placeholder:text-[var(--placeholder)] focus:outline-none focus:border-[var(--primary)]" />
-        <button id="viewModeBtn" type="button" class="px-3 py-1.5 rounded-xl border border-[var(--border)] bg-[var(--card)] hover:bg-[var(--secondary)] text-xs font-medium text-[var(--foreground)] whitespace-nowrap transition cursor-pointer">{html.escape(group_btn_label)}</button>
-      </div>
-    </section>
-
-    <main id="newsContainer" class="space-y-3"></main>
-
-    <footer class="pt-2 pb-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-[var(--muted-foreground)] border-t border-[var(--card-border)]">
-      <div>{html.escape(footer_left)}</div>
-      <div>点击卡片展开深度点评 · 支持关键词筛选与一键导出 Markdown</div>
-    </footer>
-  </div>
-
-  <script>
-    const CATEGORY_META = {safe_cat_json};
-    const CAT_ORDER = {safe_order_json};
-    const NEWS_ITEMS = {safe_items_json};
-    const MD_HEADING = {safe_md_heading};
-    const IMPACT_HEADING = {json.dumps(impact_heading, ensure_ascii=False)};
-    const GROUP_BTN_LABEL = {json.dumps(group_btn_label, ensure_ascii=False)};
-
-    const state = {{
-      filter: 'all',
-      query: '',
-      groupByCategory: false,
-      expanded: new Set(NEWS_ITEMS.slice(0, 3).map(i => i.id)),
-      saved: new Set(),
-      read: new Set()
-    }};
-
-    const filterBtns = document.querySelectorAll('.filter-btn');
-    const newsContainer = document.getElementById('newsContainer');
-    const searchInput = document.getElementById('searchInput');
-    const viewModeBtn = document.getElementById('viewModeBtn');
-    const expandAllBtn = document.getElementById('expandAllBtn');
-    const expandAllLabel = document.getElementById('expandAllLabel');
-    const copyMdBtn = document.getElementById('copyMdBtn');
-    const copyMdLabel = document.getElementById('copyMdLabel');
-    const readProgressBadge = document.getElementById('readProgressBadge');
-
-    function esc(s) {{
-      return String(s || '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
-    }}
-
-    function getToneStyle(tone) {{
-      if (tone === 'error') return 'text-[var(--error)] border-[var(--border)] bg-[var(--background)]';
-      if (tone === 'success') return 'text-[var(--success)] border-[var(--border)] bg-[var(--background)]';
-      return 'text-[var(--warning)] border-[var(--border)] bg-[var(--background)]';
-    }}
-
-    function getFilteredItems() {{
-      const q = state.query.trim().toLowerCase();
-      return NEWS_ITEMS.filter(item => {{
-        if (state.filter === 'saved' && !state.saved.has(item.id)) return false;
-        if (CAT_ORDER.includes(state.filter) && item.category !== state.filter) return false;
-        if (!q) return true;
-        const hay = [item.title, item.summary, item.impact, item.metric, (CATEGORY_META[item.category] || {{}}).label || '', ...(item.signals || [])].join(' ').toLowerCase();
-        return hay.includes(q);
-      }});
-    }}
-
-    function updateFilterTabs() {{
-      filterBtns.forEach(btn => {{
-        const key = btn.dataset.filter;
-        let label = '';
-        if (key === 'all') label = `全部 (${{NEWS_ITEMS.length}})`;
-        else if (key === 'saved') label = `已收藏 (${{state.saved.size}})`;
-        else {{
-          const cnt = NEWS_ITEMS.filter(i => i.category === key).length;
-          label = `${{CATEGORY_META[key].short}} (${{cnt}})`;
-        }}
-        btn.textContent = label;
-        const active = state.filter === key;
-        btn.className = active
-          ? 'filter-btn px-3 py-1.5 rounded-xl text-xs font-semibold border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] transition cursor-pointer'
-          : 'filter-btn px-3 py-1.5 rounded-xl text-xs font-medium border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--secondary)] transition cursor-pointer';
-      }});
-    }}
-
-    function renderCard(item) {{
-      const meta = CATEGORY_META[item.category] || {{ label: item.category, short: item.category, colorVar: '--chart-1' }};
-      const isExpanded = state.expanded.has(item.id);
-      const isSaved = state.saved.has(item.id);
-      const isRead = state.read.has(item.id);
-      const rankStr = String(item.rank).padStart(2, '0');
-
-      return `
-        <article class="card-transition bg-[var(--card)] border border-[var(--border)] rounded-2xl p-4 sm:p-5 ${{isRead ? 'opacity-75' : ''}}">
-          <div class="flex items-start gap-3 sm:gap-4">
-            <div class="shrink-0 flex flex-col items-center gap-1 pt-0.5">
-              <div class="w-8 h-8 rounded-xl flex items-center justify-center font-mono tabular-nums text-xs font-bold border border-[var(--border)] bg-[var(--background)] text-[var(--foreground)]" style="border-left: 3px solid var(${{meta.colorVar}});">
-                ${{rankStr}}
-              </div>
-              <span class="text-xs font-mono tabular-nums text-[var(--muted-foreground)]">${{esc(item.heat)}}</span>
-            </div>
-            <div class="flex-1 min-w-0 space-y-2.5">
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)]">
-                    <span class="w-2 h-2 rounded-full" style="background-color: var(${{meta.colorVar}});"></span>
-                    ${{esc(meta.label)}}
-                  </span>
-                  <span class="inline-flex items-center px-2 py-0.5 rounded-md border text-xs font-mono tabular-nums font-medium ${{getToneStyle(item.metricTone)}}">${{esc(item.metric)}}</span>
-                  <span class="text-xs text-[var(--muted-foreground)] font-mono tabular-nums">${{esc(item.timeLabel)}}</span>
-                </div>
-                <div class="flex items-center gap-1 shrink-0">
-                  <button type="button" data-action="toggle-read" data-id="${{item.id}}" class="px-2 py-1 rounded-lg border text-xs transition cursor-pointer ${{isRead ? 'border-[var(--success)] text-[var(--success)] bg-[var(--background)]' : 'border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] bg-[var(--background)]'}}">${{isRead ? '✓ 已读' : '标为已读'}}</button>
-                  <button type="button" data-action="toggle-save" data-id="${{item.id}}" class="px-2 py-1 rounded-lg border text-xs transition cursor-pointer ${{isSaved ? 'border-[var(--warning)] text-[var(--warning)] bg-[var(--background)]' : 'border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] bg-[var(--background)]'}}">${{isSaved ? '★ 已藏' : '☆ 收藏'}}</button>
-                </div>
-              </div>
-              <button type="button" data-action="toggle-expand" data-id="${{item.id}}" class="w-full text-left group cursor-pointer">
-                <h2 class="text-sm sm:text-base font-semibold leading-snug text-[var(--foreground)] group-hover:text-[var(--link)] transition">${{esc(item.title)}}</h2>
-              </button>
-              <p class="text-xs sm:text-sm leading-relaxed text-[var(--muted-foreground)]">${{esc(item.summary)}}</p>
-              ${{isExpanded ? `
-                <div class="mt-2 pt-3 border-t border-[var(--card-border)] space-y-2.5">
-                  <div class="rounded-xl bg-[var(--background)] border border-[var(--card-border)] p-3 space-y-1.5">
-                    <div class="text-xs font-semibold text-[var(--foreground)] flex items-center gap-1.5">
-                      <span class="w-1.5 h-1.5 rounded-full bg-[var(--primary)]"></span>
-                      ${{esc(IMPACT_HEADING)}}
-                    </div>
-                    <p class="text-xs sm:text-sm leading-relaxed text-[var(--foreground)]">${{esc(item.impact)}}</p>
-                  </div>
-                  <ul class="space-y-1 text-xs text-[var(--muted-foreground)]">
-                    ${{(item.signals || []).map(sig => `<li class="flex items-start gap-2"><span class="mt-1.5 w-1 h-1 rounded-full bg-[var(--muted-foreground)] shrink-0"></span><span>${{esc(sig)}}</span></li>`).join('')}}
-                  </ul>
-                </div>
-              ` : ''}}
-              <div class="pt-1 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div class="flex flex-wrap items-center gap-2 text-[var(--muted-foreground)]">
-                  <span>来源：</span>
-                  ${{(item.sources || []).map(s => `<a href="${{esc(s.url)}}" target="_blank" rel="noopener noreferrer" class="text-[var(--link)] hover:underline font-medium">${{esc(s.name)}} ↗</a>`).join('<span class="opacity-40">·</span>')}}
-                </div>
-                <button type="button" data-action="toggle-expand" data-id="${{item.id}}" class="text-xs font-medium text-[var(--link)] hover:underline cursor-pointer">${{isExpanded ? '收起点评 ▲' : '查看点评 ▼'}}</button>
-              </div>
-            </div>
-          </div>
-        </article>
-      `;
-    }}
-
-    function render() {{
-      updateFilterTabs();
-      const items = getFilteredItems();
-      readProgressBadge.textContent = `已读 ${{state.read.size}} / ${{NEWS_ITEMS.length}}`;
-      const allExp = items.length > 0 && items.every(i => state.expanded.has(i.id));
-      expandAllLabel.textContent = allExp ? '收起全部点评' : '展开全部点评';
-      viewModeBtn.textContent = state.groupByCategory ? '按综合热度排序' : GROUP_BTN_LABEL;
-
-      if (items.length === 0) {{
-        newsContainer.innerHTML = '<div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-8 text-center text-sm text-[var(--muted-foreground)]">暂无匹配条目</div>';
-        return;
-      }}
-      if (state.groupByCategory && state.filter === 'all') {{
-        newsContainer.innerHTML = CAT_ORDER.map(cat => {{
-          const g = items.filter(i => i.category === cat);
-          if (!g.length) return '';
-          const meta = CATEGORY_META[cat];
-          return `<section class="space-y-2.5 pt-1"><div class="flex items-center gap-2 px-1"><span class="w-2.5 h-2.5 rounded-sm" style="background-color: var(${{meta.colorVar}});"></span><h3 class="text-sm font-bold text-[var(--foreground)]">${{esc(meta.label)}}</h3><span class="text-xs font-mono text-[var(--muted-foreground)]">${{g.length}} 条</span></div><div class="space-y-3">${{g.map(renderCard).join('')}}</div></section>`;
-        }}).join('');
-      }} else {{
-        newsContainer.innerHTML = items.map(renderCard).join('');
-      }}
-    }}
-
-    filterBtns.forEach(btn => btn.addEventListener('click', () => {{ state.filter = btn.dataset.filter; render(); }}));
-    document.querySelectorAll('[data-cat-jump]').forEach(el => el.addEventListener('click', () => {{
-      const c = el.dataset.catJump;
-      state.filter = state.filter === c ? 'all' : c;
-      render();
-    }}));
-    searchInput.addEventListener('input', e => {{ state.query = e.target.value; render(); }});
-    viewModeBtn.addEventListener('click', () => {{ state.groupByCategory = !state.groupByCategory; if (state.groupByCategory) state.filter = 'all'; render(); }});
-    expandAllBtn.addEventListener('click', () => {{
-      const items = getFilteredItems();
-      const allExp = items.length > 0 && items.every(i => state.expanded.has(i.id));
-      items.forEach(i => allExp ? state.expanded.delete(i.id) : state.expanded.add(i.id));
-      render();
-    }});
-    newsContainer.addEventListener('click', e => {{
-      const btn = e.target.closest('[data-action]');
-      if (!btn) return;
-      const {{ action, id }} = btn.dataset;
-      if (action === 'toggle-expand') state.expanded.has(id) ? state.expanded.delete(id) : state.expanded.add(id);
-      if (action === 'toggle-save') state.saved.has(id) ? state.saved.delete(id) : state.saved.add(id);
-      if (action === 'toggle-read') state.read.has(id) ? state.read.delete(id) : state.read.add(id);
-      render();
-    }});
-    copyMdBtn.addEventListener('click', async () => {{
-      const lines = [MD_HEADING, ''];
-      NEWS_ITEMS.forEach(item => {{
-        const cat = (CATEGORY_META[item.category] || {{}}).short || item.category;
-        lines.push(`**${{item.rank}}. [${{cat}}] ${{item.title}}**（${{item.metric}}）`);
-        lines.push(`- 事实：${{item.summary}}`);
-        lines.push(`- 点评：${{item.impact}}`);
-        lines.push(`- 来源：${{(item.sources || []).map(s => `[${{s.name}}](${{s.url}})`).join(' / ')}}`);
-        lines.push('');
-      }});
-      const md = lines.join('\\n');
-      try {{ await navigator.clipboard.writeText(md); }} catch {{
-        const ta = document.createElement('textarea'); ta.value = md; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
-      }}
-      copyMdLabel.textContent = '已复制 Markdown';
-      setTimeout(() => {{ copyMdLabel.textContent = '复制简报'; }}, 2000);
-    }});
-
-    render();
-  </script>
-</body>
-</html>
-"""
+    for it in items:
+        cat_label = category_meta.get(it["category"], {}).get("short", it["category"])
+        rank_str = f"{it['rank']:02d}"
+        lines.append(sep_single)
+        lines.append(f"{rank_str}. [{cat_label}] {it['title']}（{it['metric']}）")
+        lines.append(f"    热度：{it['heat']} ｜ 时间：{it['timeLabel']}")
+        lines.append(f"    【事实】{it['summary']}")
+        lines.append(f"    【{impact_heading}】{it['impact']}")
+        if it.get("signals"):
+            lines.append("    【关键信号】")
+            for sig in it["signals"]:
+                lines.append(f"      - {sig}")
+        if it.get("sources"):
+            src_lines = [f"{s['name']}：{s['url']}" for s in it["sources"]]
+            lines.append(f"    【原文来源】{' ｜ '.join(src_lines)}")
+    lines.append(sep_single)
+    lines.append("")
+    lines.append(footer_left)
+    lines.append("")
+    return "\n".join(lines)
 
 
 def render_markdown_archive(report_date: str, global_data: dict, social_data: dict) -> str:
@@ -917,7 +606,7 @@ def render_markdown_archive(report_date: str, global_data: dict, social_data: di
         "livelihood": "民生基建",
     }
     lines = [
-        f"# 全球热点双榜每日归档（{report_date} · 温哥华 09:00）",
+        f"# 全球热点双榜每日文本归档（{report_date} · 温哥华 09:00）",
         "",
         "## 一、全球热点新闻榜 Top 10（科技/AI 4 · 财经 3 · 地缘政治 3）",
         "",
@@ -1010,9 +699,8 @@ def gdrive_upload_file(access_token: str, local_path: Path, parent_id: str) -> d
     content_bytes = local_path.read_bytes()
     ext = local_path.suffix.lower()
     mime = {
-        ".html": "text/html; charset=utf-8",
-        ".zip": "application/zip",
-        ".md": "text/markdown",
+        ".txt": "text/plain; charset=utf-8",
+        ".md": "text/markdown; charset=utf-8",
         ".json": "application/json",
     }.get(ext, "application/octet-stream")
 
@@ -1053,12 +741,12 @@ def gdrive_upload_file(access_token: str, local_path: Path, parent_id: str) -> d
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate and upload dual Top 10 interactive HTML daily reports.")
+    parser = argparse.ArgumentParser(description="Generate and upload dual Top 10 text daily reports.")
     parser.add_argument("--date", default="", help="Report date YYYY-MM-DD (default: today in America/Vancouver)")
-    parser.add_argument("--out-dir", default="/tmp/global_daily_top10", help="Output directory for HTML & ZIP")
+    parser.add_argument("--out-dir", default="/tmp/global_daily_top10", help="Output directory for text daily reports")
     parser.add_argument("--md-out", default="", help="Optional Markdown summary archive output path")
-    parser.add_argument("--upload-gdrive", action="store_true", help="Upload HTMLs & ZIP to Google Drive")
-    parser.add_argument("--gdrive-parent-id", default="", help="Google Drive parent folder ID (每日交互式日报)")
+    parser.add_argument("--upload-gdrive", action="store_true", help="Upload text reports to Google Drive")
+    parser.add_argument("--gdrive-parent-id", default="", help="Google Drive parent folder ID (每日文本日报)")
     args = parser.parse_args()
 
     now_van = datetime.now(TZ_VANCOUVER)
@@ -1066,7 +754,7 @@ def main() -> None:
     dt_obj = datetime.strptime(report_date, "%Y-%m-%d")
     weekday_zh = WEEKDAYS_ZH[dt_obj.weekday()]
 
-    print(f"=== Running Global Daily Top 10 Pipeline for {report_date} ({weekday_zh}) ===")
+    print(f"=== Running Global Daily Top 10 Text Pipeline for {report_date} ({weekday_zh}) ===")
     global_pool = fetch_rss_pool(GLOBAL_FEEDS, lookback_hours=48, max_per_feed=8)
     social_pool = fetch_rss_pool(SOCIAL_FEEDS, lookback_hours=48, max_per_feed=8)
     print(
@@ -1109,65 +797,53 @@ def main() -> None:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    global_html_path = out_dir / f"{report_date}-全球热点Top10-定制权重日报.html"
-    social_html_path = out_dir / f"{report_date}-社会热点Top10-可视化日报.html"
-    zip_path = out_dir / f"{report_date}_每日热点双榜可视化日报.zip"
+    global_txt_path = out_dir / f"{report_date}-全球热点Top10-定制权重文本日报.txt"
+    social_txt_path = out_dir / f"{report_date}-社会热点Top10-文本日报.txt"
+    combined_md_path = out_dir / f"{report_date}-每日热点双榜合集.md"
 
-    global_html = render_interactive_html(
+    global_txt = render_text_report(
         report_date=report_date,
         weekday_zh=weekday_zh,
-        page_title="全球每日热点新闻榜 Top 10",
-        badge_text="全球每日热点 · 定制权重版",
-        heading="全球热点新闻榜 Top 10",
-        subtitle="均衡偏科技配置：科技/AI（40%）· 财经市场（30%）· 地缘政治（30%），每日温哥华时间 09:00 自动生成。",
-        bar_label="今日权重分布（点击色块可快速筛选）",
-        impact_heading="影响点评与趋势判断",
-        group_btn_label="按领域分组",
+        heading="全球热点新闻榜 Top 10 · 定制权重版",
+        subtitle="均衡偏科技配置：科技/AI（40%）· 财经市场（30%）· 地缘政治（30%）",
+        impact_heading="影响点评",
         footer_left=f"数据截至 {report_date}（温哥华时间 09:00） · 科技/AI 40% · 财经 30% · 地缘政治 30%",
         category_meta={
-            "tech": {"label": "科技 / AI", "short": "科技/AI", "colorVar": "--chart-1", "showPct": True},
-            "finance": {"label": "财经市场", "short": "财经", "colorVar": "--chart-2", "showPct": True},
-            "geo": {"label": "地缘政治", "short": "地缘政治", "colorVar": "--chart-3", "showPct": True},
+            "tech": {"label": "科技/AI", "short": "科技/AI", "showPct": True},
+            "finance": {"label": "财经市场", "short": "财经市场", "showPct": True},
+            "geo": {"label": "地缘政治", "short": "地缘政治", "showPct": True},
         },
         data=global_data,
-        include_standalone_theme=True,
     )
-    social_html = render_interactive_html(
+    social_txt = render_text_report(
         report_date=report_date,
         weekday_zh=weekday_zh,
-        page_title="全球社会热点新闻 Top 10",
-        badge_text="全球社会民生 · 每日热榜",
         heading="全球社会热点新闻 Top 10",
-        subtitle="聚焦人文动物与文化热点、公共健康与青少年保护、极端气候与民生实事，每日温哥华时间 09:00 自动生成。",
-        bar_label="今日社会议题分布（点击色块可快速筛选）",
-        impact_heading="背景脉络与社会影响",
-        group_btn_label="按议题分组",
-        footer_left=f"数据截至 {report_date}（温哥华时间 09:00） · 全球社会热点 Top 10 交互式日报",
+        subtitle="聚焦人文文化、健康与青少年、气候环境与民生基建",
+        impact_heading="社会解读",
+        footer_left=f"数据截至 {report_date}（温哥华时间 09:00） · 全球社会热点 Top 10 文本日报",
         category_meta={
-            "culture": {"label": "人文与文化", "short": "人文文化", "colorVar": "--chart-1", "showPct": False},
-            "health": {"label": "健康与青少年", "short": "健康青少年", "colorVar": "--chart-2", "showPct": False},
-            "climate": {"label": "气候与环境", "short": "气候环境", "colorVar": "--chart-3", "showPct": False},
-            "livelihood": {"label": "民生基建", "short": "民生", "colorVar": "--chart-4", "showPct": False},
+            "culture": {"label": "人文文化", "short": "人文文化", "showPct": False},
+            "health": {"label": "健康青少年", "short": "健康青少年", "showPct": False},
+            "climate": {"label": "气候环境", "short": "气候环境", "showPct": False},
+            "livelihood": {"label": "民生基建", "short": "民生基建", "showPct": False},
         },
         data=social_data,
-        include_standalone_theme=True,
     )
+    combined_md = render_markdown_archive(report_date, global_data, social_data)
 
-    global_html_path.write_text(global_html, encoding="utf-8")
-    social_html_path.write_text(social_html, encoding="utf-8")
+    global_txt_path.write_text(global_txt, encoding="utf-8")
+    social_txt_path.write_text(social_txt, encoding="utf-8")
+    combined_md_path.write_text(combined_md, encoding="utf-8")
 
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.write(global_html_path, arcname=f"{report_date}/{global_html_path.name}")
-        zf.write(social_html_path, arcname=f"{report_date}/{social_html_path.name}")
-
-    print(f"Wrote: {global_html_path} ({global_html_path.stat().st_size} B)")
-    print(f"Wrote: {social_html_path} ({social_html_path.stat().st_size} B)")
-    print(f"Wrote: {zip_path} ({zip_path.stat().st_size} B)")
+    print(f"Wrote: {global_txt_path} ({global_txt_path.stat().st_size} B)")
+    print(f"Wrote: {social_txt_path} ({social_txt_path.stat().st_size} B)")
+    print(f"Wrote: {combined_md_path} ({combined_md_path.stat().st_size} B)")
 
     if args.md_out:
         md_path = Path(args.md_out)
         md_path.parent.mkdir(parents=True, exist_ok=True)
-        md_path.write_text(render_markdown_archive(report_date, global_data, social_data), encoding="utf-8")
+        md_path.write_text(combined_md, encoding="utf-8")
         print(f"Wrote Markdown archive: {md_path}")
 
     if args.upload_gdrive:
@@ -1187,7 +863,7 @@ def main() -> None:
         date_folder_id = gdrive_ensure_folder(token, report_date, parent_id)
         folder_url = f"https://drive.google.com/drive/folders/{date_folder_id}"
         uploaded = []
-        for path in (global_html_path, social_html_path, zip_path):
+        for path in (global_txt_path, social_txt_path, combined_md_path):
             res = gdrive_upload_file(token, path, date_folder_id)
             uploaded.append(res)
             print(f"Uploaded to Drive ({report_date}/): {res.get('name')} -> {res.get('webViewLink', res.get('id'))}")
@@ -1195,7 +871,7 @@ def main() -> None:
         summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "")
         if summary_path:
             with open(summary_path, "a", encoding="utf-8") as sf:
-                sf.write(f"\n## 全球热点双榜交互式日报已上传（{report_date}）\n\n")
+                sf.write(f"\n## 全球热点双榜文本日报已上传（{report_date}）\n\n")
                 sf.write(f"- **Google Drive 目录**：{folder_url}\n")
                 for res in uploaded:
                     sf.write(f"- **{res.get('name')}**：{res.get('webViewLink', res.get('id'))}\n")
