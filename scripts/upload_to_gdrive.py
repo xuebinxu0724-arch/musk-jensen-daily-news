@@ -55,9 +55,16 @@ def get_access_token(client_id: str, client_secret: str, refresh_token: str) -> 
     return token
 
 
-def find_existing_file_id(access_token: str, filename: str, folder_id: str) -> str | None:
+def find_existing_file_id(
+    access_token: str,
+    filename: str,
+    folder_id: str,
+    is_folder: bool = False,
+) -> str | None:
     safe_name = filename.replace("\\", "\\\\").replace("'", "\\'")
     q = f"name = '{safe_name}' and '{folder_id}' in parents and trashed = false"
+    if is_folder:
+        q += " and mimeType = 'application/vnd.google-apps.folder'"
     params = urllib.parse.urlencode({"q": q, "fields": "files(id,name)", "pageSize": "5"})
     url = f"https://www.googleapis.com/drive/v3/files?{params}"
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {access_token}"}, method="GET")
@@ -65,6 +72,32 @@ def find_existing_file_id(access_token: str, filename: str, folder_id: str) -> s
         data = json.loads(resp.read().decode("utf-8"))
     files = data.get("files") or []
     return files[0]["id"] if files else None
+
+
+def ensure_subfolder(access_token: str, subfolder_name: str, parent_id: str) -> str:
+    existing_id = find_existing_file_id(access_token, subfolder_name, parent_id, is_folder=True)
+    if existing_id:
+        return existing_id
+    payload = json.dumps(
+        {
+            "name": subfolder_name,
+            "mimeType": "application/vnd.google-apps.folder",
+            "parents": [parent_id],
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        "https://www.googleapis.com/drive/v3/files?fields=id,name",
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json; charset=UTF-8",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        created = json.loads(resp.read().decode("utf-8"))
+    return created["id"]
 
 
 def guess_mime(path: Path) -> str:
@@ -144,7 +177,8 @@ def upload_file_resumable(access_token: str, local_path: Path, folder_id: str) -
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Upload files to Google Drive folder via OAuth2.")
-    parser.add_argument("--folder-id", default="", help="Target Google Drive folder ID")
+    parser.add_argument("--folder-id", default="", help="Target Google Drive parent folder ID")
+    parser.add_argument("--subfolder", default="", help="Optional subfolder name (e.g. YYYY-MM-DD) inside target folder")
     parser.add_argument("files", nargs="+", help="Local file paths to upload")
     args = parser.parse_args()
 
@@ -159,28 +193,39 @@ def main() -> None:
         )
         return
 
-    folder_id = (
+    parent_folder_id = (
         args.folder_id.strip()
         or os.environ.get("GDRIVE_SILICON_VALLEY_FOLDER_ID", "").strip()
         or DEFAULT_FOLDER_ID
     )
 
     access_token = get_access_token(client_id, client_secret, refresh_token)
+    subfolder_name = args.subfolder.strip()
+    target_folder_id = (
+        ensure_subfolder(access_token, subfolder_name, parent_folder_id)
+        if subfolder_name
+        else parent_folder_id
+    )
+    if subfolder_name:
+        print(f"Using Google Drive daily subfolder '{subfolder_name}' (ID: {target_folder_id})")
+
     results = []
     for raw_path in args.files:
         p = Path(raw_path)
         if not p.is_file():
             print(f"Warning: file not found, skipping: {p}", file=sys.stderr)
             continue
-        print(f"Uploading {p.name} ({p.stat().st_size / 1048576:.2f} MB) to Drive folder {folder_id}...")
-        res = upload_file_resumable(access_token, p, folder_id)
+        print(f"Uploading {p.name} ({p.stat().st_size / 1048576:.2f} MB) to Drive folder {target_folder_id}...")
+        res = upload_file_resumable(access_token, p, target_folder_id)
         results.append(res)
         print(f"  -> Uploaded: {res.get('name')} (ID: {res.get('id')}) {res.get('webViewLink', '')}")
 
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "")
     if summary_path and results:
+        label = f"硅谷AI前沿每日情报/{subfolder_name}" if subfolder_name else "硅谷AI前沿每日情报/"
         with open(summary_path, "a", encoding="utf-8") as sf:
-            sf.write("\n## Google Drive 同步成功（硅谷AI前沿每日情报/）\n\n")
+            sf.write(f"\n## Google Drive 同步成功（{label}）\n\n")
+            sf.write(f"- **目录链接**：https://drive.google.com/drive/folders/{target_folder_id}\n")
             for res in results:
                 sf.write(f"- **{res.get('name')}**：{res.get('webViewLink', res.get('id'))}\n")
 

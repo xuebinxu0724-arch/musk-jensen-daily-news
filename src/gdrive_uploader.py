@@ -34,6 +34,7 @@ def _upload_via_webhook(
     filename: str,
     content: str,
     config: AppConfig,
+    subfolder: str = "",
 ) -> dict:
     url = config.gdrive_webhook_url
     is_apps_script = url.startswith("https://script.google.com/macros/s/")
@@ -46,13 +47,15 @@ def _upload_via_webhook(
         ends_dev,
     )
 
-    payload = {
+    payload: dict = {
         "filename": filename,
         "content": content,
         "folderId": config.gdrive_folder_id,
         "secret": config.gdrive_webhook_secret,
         "asGoogleDoc": config.gdrive_upload_as_doc,
     }
+    if subfolder:
+        payload["subfolder"] = subfolder
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         url,
@@ -116,9 +119,12 @@ def _find_existing_file_id(
     access_token: str,
     filename: str,
     folder_id: str,
+    is_folder: bool = False,
 ) -> str | None:
     safe_name = filename.replace("\\", "\\\\").replace("'", "\\'")
     q = f"name = '{safe_name}' and '{folder_id}' in parents and trashed = false"
+    if is_folder:
+        q += " and mimeType = 'application/vnd.google-apps.folder'"
     params = urllib.parse.urlencode({"q": q, "fields": "files(id,name)", "pageSize": "5"})
     url = f"https://www.googleapis.com/drive/v3/files?{params}"
     req = urllib.request.Request(
@@ -130,6 +136,36 @@ def _find_existing_file_id(
         data = json.loads(resp.read().decode("utf-8"))
     files = data.get("files") or []
     return files[0]["id"] if files else None
+
+
+def _ensure_subfolder(
+    access_token: str,
+    subfolder_name: str,
+    parent_folder_id: str,
+) -> str:
+    existing_id = _find_existing_file_id(access_token, subfolder_name, parent_folder_id, is_folder=True)
+    if existing_id:
+        return existing_id
+    payload = json.dumps(
+        {
+            "name": subfolder_name,
+            "mimeType": "application/vnd.google-apps.folder",
+            "parents": [parent_folder_id],
+        },
+        ensure_ascii=False,
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        "https://www.googleapis.com/drive/v3/files?fields=id,name",
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json; charset=UTF-8",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        created = json.loads(resp.read().decode("utf-8"))
+    return created["id"]
 
 
 def _build_multipart_related(
@@ -157,18 +193,24 @@ def _upload_via_oauth(
     filename: str,
     content: str,
     config: AppConfig,
+    subfolder: str = "",
 ) -> dict:
     if not config.gdrive_folder_id:
         raise RuntimeError("GDRIVE_FOLDER_ID is required for OAuth Google Drive upload.")
 
     access_token = _get_oauth_access_token(config)
-    existing_id = _find_existing_file_id(access_token, filename, config.gdrive_folder_id)
+    target_folder_id = (
+        _ensure_subfolder(access_token, subfolder, config.gdrive_folder_id)
+        if subfolder
+        else config.gdrive_folder_id
+    )
+    existing_id = _find_existing_file_id(access_token, filename, target_folder_id)
 
     metadata: dict = {"name": filename}
     if config.gdrive_upload_as_doc:
         metadata["mimeType"] = "application/vnd.google-apps.document"
     if not existing_id:
-        metadata["parents"] = [config.gdrive_folder_id]
+        metadata["parents"] = [target_folder_id]
 
     body, boundary = _build_multipart_related(
         metadata=metadata,
@@ -206,17 +248,18 @@ def upload_report_to_gdrive(
     filename: str,
     content: str,
     config: AppConfig,
+    subfolder: str = "",
 ) -> bool:
     """Upload report to Google Drive. Returns True if uploaded, False if skipped."""
     if config.gdrive_webhook_url:
         logger.info("Uploading %s to Google Drive via Apps Script webhook...", filename)
-        result = _upload_via_webhook(filename, content, config)
+        result = _upload_via_webhook(filename, content, config, subfolder=subfolder)
         logger.info("Google Drive webhook upload succeeded: %s", result)
         return True
 
     if config.gdrive_client_id and config.gdrive_client_secret and config.gdrive_refresh_token:
         logger.info("Uploading %s to Google Drive via OAuth2 API...", filename)
-        result = _upload_via_oauth(filename, content, config)
+        result = _upload_via_oauth(filename, content, config, subfolder=subfolder)
         logger.info("Google Drive OAuth upload succeeded: %s", result)
         return True
 
@@ -314,6 +357,7 @@ def _upload_file_via_oauth_resumable(
 def upload_daily_media_to_gdrive(
     assets: list[tuple[Path, str]],
     config: AppConfig,
+    subfolder: str = "",
 ) -> int:
     """Upload daily media assets (MP4, cover JPG, WeChat copy TXT) via Drive OAuth2 API.
 
@@ -332,6 +376,11 @@ def upload_daily_media_to_gdrive(
         return 0
 
     access_token = _get_oauth_access_token(config)
+    target_folder_id = (
+        _ensure_subfolder(access_token, subfolder, config.gdrive_folder_id)
+        if subfolder
+        else config.gdrive_folder_id
+    )
     uploaded = 0
     for local_path, drive_filename in existing_assets:
         size_mb = local_path.stat().st_size / (1024 * 1024)
@@ -344,7 +393,7 @@ def upload_daily_media_to_gdrive(
             access_token=access_token,
             local_path=local_path,
             drive_filename=drive_filename,
-            folder_id=config.gdrive_folder_id,
+            folder_id=target_folder_id,
         )
         logger.info("Google Drive media upload succeeded: %s", result)
         uploaded += 1

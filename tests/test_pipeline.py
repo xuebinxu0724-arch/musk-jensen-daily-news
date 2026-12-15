@@ -549,6 +549,37 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(mock_open.call_args_list[2].args[0].get_method(), "POST")
             self.assertEqual(mock_open.call_args_list[5].args[0].get_method(), "PATCH")
 
+    def test_gdrive_daily_subfolder_creation(self) -> None:
+        cfg_oauth = _make_config(
+            gdrive_client_id="cid",
+            gdrive_client_secret="csec",
+            gdrive_refresh_token="rtok",
+            gdrive_folder_id="root_folder",
+        )
+        r_tok = MagicMock()
+        r_tok.__enter__.return_value = io.BytesIO(b'{"access_token": "tok123"}')
+        r_find_dir = MagicMock()
+        r_find_dir.__enter__.return_value = io.BytesIO(b'{"files": []}')
+        r_mkdir = MagicMock()
+        r_mkdir.__enter__.return_value = io.BytesIO(b'{"id": "date_dir_15", "name": "2026-12-15"}')
+        r_find_file = MagicMock()
+        r_find_file.__enter__.return_value = io.BytesIO(b'{"files": []}')
+        r_upload = MagicMock()
+        r_upload.__enter__.return_value = io.BytesIO(b'{"id": "f99", "name": "2026-12-15.md"}')
+
+        with patch(
+            "urllib.request.urlopen",
+            side_effect=[r_tok, r_find_dir, r_mkdir, r_find_file, r_upload],
+        ) as mock_open:
+            ok = upload_report_to_gdrive("2026-12-15.md", "# hi", cfg_oauth, subfolder="2026-12-15")
+        self.assertTrue(ok)
+        self.assertEqual(mock_open.call_count, 5)
+        mkdir_body = json.loads(mock_open.call_args_list[2].args[0].data.decode("utf-8"))
+        self.assertEqual(mkdir_body["name"], "2026-12-15")
+        self.assertEqual(mkdir_body["parents"], ["root_folder"])
+        upload_body = mock_open.call_args_list[4].args[0].data.decode("utf-8")
+        self.assertIn("date_dir_15", upload_body)
+
 
 if __name__ == "__main__":
     unittest.main()
