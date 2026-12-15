@@ -126,8 +126,8 @@ def parse_musk_wechat_copy(text: str, report_date: str) -> tuple[str, str, list[
 
 def parse_sv_ai_meta(meta: dict[str, Any], report_date: str) -> tuple[str, str, list[str]]:
     """Parse silicon_valley_ai_daily_*_meta.json into WeChat Channels short title & copy."""
-    raw_title = str(meta.get("title") or "").strip()
-    raw_desc = str(meta.get("description") or "").strip()
+    raw_title = str(meta.get("wechat_title") or meta.get("title") or "").strip()
+    raw_desc = str(meta.get("wechat_description") or meta.get("description") or "").strip()
     raw_tags = [
         str(t).lstrip("#").strip()
         for t in (meta.get("tags") or [])

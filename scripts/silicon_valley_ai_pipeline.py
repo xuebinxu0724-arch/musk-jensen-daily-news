@@ -569,6 +569,10 @@ def build_storyboard_prompt(report_date: str, briefing_md: str) -> str:
     "title": "不超过42字的中文吸睛但克制标题 #Shorts",
     "description": "完整视频简介（含核心要点、事实信源与 #AI新闻 #硅谷AI #Shorts 标签）",
     "tags": ["AI新闻", "硅谷AI", "大模型", "人工智能", "科技早报", "Shorts"]
+  }},
+  "wechat_meta": {{
+    "title": "吸睛短标题(10-16字，适合做微信视频号短标题与封面大字，不要带#Shorts)",
+    "description": "适合微信视频号的发布文案(60-110字，精炼概括今日硅谷AI核心反差/看点，结尾附5个中文热门话题标签如 #硅谷AI #人工智能 #大模型 #AI前沿 #科技早报，不要带#Shorts)"
   }}
 }}
 
@@ -577,12 +581,135 @@ def build_storyboard_prompt(report_date: str, briefing_md: str) -> str:
 """
 
 
+def build_wechat_copy(
+    report_date: str,
+    briefing_md: str,
+    yt_meta: dict,
+    wechat_meta: dict | None = None,
+) -> tuple[str, str]:
+    """Return (wechat_title, wechat_description) tailored for WeChat Channels."""
+    raw_title = ""
+    raw_desc = ""
+    if isinstance(wechat_meta, dict):
+        raw_title = str(wechat_meta.get("title") or "").strip()
+        raw_desc = str(wechat_meta.get("description") or "").strip()
+
+    if not raw_title:
+        yt_title = str(yt_meta.get("title") or "").strip()
+        yt_title = re.sub(r"\s*#Shorts\b", "", yt_title, flags=re.IGNORECASE).strip()
+        raw_title = yt_title
+    raw_title = re.sub(r"\s*#Shorts\b", "", raw_title, flags=re.IGNORECASE).strip()
+    if len(raw_title) > 16:
+        # Prefer first clause before punctuation if still meaningful, else trim to 16 chars
+        first_clause = re.split(r"[！？!?，,。|｜]", raw_title)[0].strip()
+        raw_title = first_clause[:16] if len(first_clause) >= 6 else raw_title[:16]
+    if not raw_title:
+        raw_title = f"硅谷AI前沿每日情报{report_date[5:].replace('-', '')}"
+
+    if not raw_desc:
+        bullets: list[str] = []
+        in_highlights = False
+        for line in briefing_md.splitlines():
+            s = line.strip()
+            if s.startswith("## "):
+                in_highlights = ("速览" in s or "要点" in s)
+                continue
+            if in_highlights and s.startswith("- "):
+                cleaned = re.sub(r"\*\*([^*]+)\*\*", r"\1", s[2:].strip())
+                cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
+                bullets.append(cleaned)
+                if len(bullets) >= 3:
+                    break
+        if bullets:
+            summary = "；".join(b.rstrip("。；;") for b in bullets)
+            if len(summary) > 130:
+                summary = summary[:127].rstrip("，、；;") + "…"
+            raw_desc = f"{report_date[5:].replace('-', '月')}日硅谷AI前沿看点：{summary}。#硅谷AI #人工智能 #大模型 #AI前沿 #科技早报"
+        else:
+            yt_desc = re.sub(r"\s*#Shorts\b", "", str(yt_meta.get("description") or ""), flags=re.IGNORECASE).strip()
+            raw_desc = yt_desc[:220] or f"【硅谷 AI 前沿每日情报 | {report_date}】今日硅谷大模型与 AI 产业核心动态速览。#硅谷AI #人工智能 #大模型 #AI前沿 #科技早报"
+
+    raw_desc = re.sub(r"\s*#Shorts\b", "", raw_desc, flags=re.IGNORECASE).strip()
+    if "#" not in raw_desc:
+        raw_desc = f"{raw_desc} #硅谷AI #人工智能 #大模型 #AI前沿 #科技早报"
+    return raw_title, raw_desc
+
+
+def format_wechat_text_file(
+    report_date: str,
+    wechat_title: str,
+    wechat_description: str,
+    video_url: str = "",
+    cover_url: str = "",
+) -> str:
+    """Format standalone *-wechat-copy.txt compatible with publish_wechat_channels.py."""
+    lines = [
+        f"=== 微信视频号一键发布素材（{report_date}） ===",
+        "",
+        "【短标题 / 封面大字】",
+        wechat_title,
+        "",
+        "【正文描述 + 话题标签（直接全选复制粘贴到视频号发布框）】",
+        wechat_description,
+        "",
+    ]
+    if video_url:
+        lines.extend(["【今日 MP4 视频直链】", video_url, ""])
+    if cover_url:
+        lines.extend(["【今日 9:16 封面图直链】", cover_url, ""])
+    return "\n".join(lines).strip() + "\n"
+
+
+def inject_wechat_section_into_report(
+    briefing_md: str,
+    wechat_title: str,
+    wechat_description: str,
+    video_url: str = "",
+    cover_url: str = "",
+) -> str:
+    """Insert a copy-pasteable WeChat Channels section near the top of the Markdown briefing."""
+    if "## 微信视频号一键发布素材" in briefing_md:
+        return briefing_md
+
+    block_lines: list[str] = []
+    if video_url:
+        block_lines.append(f"- **竖屏配音短视频**：[点击观看 / 下载今日 MP4（9:16 配音+字幕）]({video_url})")
+    if cover_url:
+        block_lines.append(f"- **视频号高清封面**：[点击下载今日 9:16 封面图 JPG]({cover_url})")
+    if block_lines:
+        block_lines.extend(["", "---", ""])
+    block_lines.extend(
+        [
+            "## 微信视频号一键发布素材（可直接复制）",
+            "",
+            f"- **短标题**：{wechat_title}",
+            "- **正文与话题标签**：",
+            "",
+            "```text",
+            wechat_description,
+            "```",
+            "",
+            "---",
+        ]
+    )
+    wechat_block = "\n".join(block_lines)
+
+    src_lines = briefing_md.strip().splitlines()
+    if src_lines and src_lines[0].startswith("# "):
+        rest = "\n".join(src_lines[1:]).lstrip("\n")
+        return f"{src_lines[0]}\n\n{wechat_block}\n\n{rest}\n"
+    return f"{wechat_block}\n\n{briefing_md.strip()}\n"
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate daily Silicon Valley AI report, storyboard, and YouTube meta.")
+    parser = argparse.ArgumentParser(description="Generate daily Silicon Valley AI report, storyboard, and YouTube/WeChat meta.")
     parser.add_argument("--date", default="", help="Report date YYYY-MM-DD (default: Beijing today)")
     parser.add_argument("--report-out", required=True, help="Output Markdown report path")
     parser.add_argument("--storyboard-out", required=True, help="Output storyboard JSON path")
-    parser.add_argument("--meta-out", required=True, help="Output YouTube metadata JSON path")
+    parser.add_argument("--meta-out", required=True, help="Output YouTube/WeChat metadata JSON path")
+    parser.add_argument("--wechat-copy-out", default="", help="Optional output path for WeChat Channels copy TXT file")
+    parser.add_argument("--video-url", default="", help="Optional public Release URL of today's MP4 video")
+    parser.add_argument("--cover-url", default="", help="Optional public Release URL of today's cover JPG")
     parser.add_argument("--reuse-storyboard", default="", help="Optional existing storyboard JSON to reuse directly")
     parser.add_argument("--reuse-meta", default="", help="Optional existing YouTube metadata JSON to reuse directly")
     args = parser.parse_args()
@@ -591,16 +718,46 @@ def main() -> None:
     report_out = Path(args.report_out)
     storyboard_out = Path(args.storyboard_out)
     meta_out = Path(args.meta_out)
+    wechat_copy_out = Path(args.wechat_copy_out) if args.wechat_copy_out.strip() else None
     for p in (report_out, storyboard_out, meta_out):
         p.parent.mkdir(parents=True, exist_ok=True)
+    if wechat_copy_out is not None:
+        wechat_copy_out.parent.mkdir(parents=True, exist_ok=True)
 
     # Fast path: reuse pre-verified storyboard & metadata if provided and present
     if args.reuse_storyboard and Path(args.reuse_storyboard).exists() and args.reuse_meta and Path(args.reuse_meta).exists():
         print(f"Reusing pre-verified storyboard & meta for {report_date}.")
         storyboard_out.write_text(Path(args.reuse_storyboard).read_text(encoding="utf-8"), encoding="utf-8")
-        meta_out.write_text(Path(args.reuse_meta).read_text(encoding="utf-8"), encoding="utf-8")
-        if not report_out.exists():
-            report_out.write_text(f"# 🤖 硅谷 AI 前沿每日情报 | {report_date}\n\n（当日简报已归档并发布短视频）\n", encoding="utf-8")
+        yt_meta = json.loads(Path(args.reuse_meta).read_text(encoding="utf-8"))
+        briefing_md = (
+            report_out.read_text(encoding="utf-8")
+            if report_out.exists()
+            else f"# 🤖 硅谷 AI 前沿每日情报 | {report_date}\n\n（当日简报已归档并发布短视频）\n"
+        )
+        wechat_title, wechat_desc = build_wechat_copy(
+            report_date,
+            briefing_md,
+            yt_meta,
+            {"title": yt_meta.get("wechat_title", ""), "description": yt_meta.get("wechat_description", "")},
+        )
+        yt_meta["wechat_title"] = wechat_title
+        yt_meta["wechat_description"] = wechat_desc
+        meta_out.write_text(json.dumps(yt_meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        briefing_md = inject_wechat_section_into_report(
+            briefing_md, wechat_title, wechat_desc, video_url=args.video_url.strip(), cover_url=args.cover_url.strip()
+        )
+        report_out.write_text(briefing_md, encoding="utf-8")
+        if wechat_copy_out is not None:
+            wechat_copy_out.write_text(
+                format_wechat_text_file(
+                    report_date,
+                    wechat_title,
+                    wechat_desc,
+                    video_url=args.video_url.strip(),
+                    cover_url=args.cover_url.strip(),
+                ),
+                encoding="utf-8",
+            )
         return
 
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
@@ -632,12 +789,10 @@ def main() -> None:
             fallback_items = zh_items
         briefing_md = build_rss_fallback_briefing(report_date, fallback_items)
 
-    report_out.write_text(briefing_md.strip() + "\n", encoding="utf-8")
-    print(f"    Saved report: {report_out}")
-
-    print("3/3 Generating 60-90s storyboard JSON and YouTube metadata...")
+    print("3/3 Generating 60-90s storyboard JSON, YouTube metadata, and WeChat Channels copy...")
     storyboard = None
     yt_meta = None
+    wechat_meta = None
     if not used_rss_fallback:
         raw_json = generate_with_llm(
             build_storyboard_prompt(report_date, briefing_md),
@@ -653,6 +808,7 @@ def main() -> None:
                 if parsed.get("storyboard", {}).get("scenes"):
                     storyboard = parsed["storyboard"]
                     yt_meta = parsed.get("youtube_meta")
+                    wechat_meta = parsed.get("wechat_meta")
             except Exception as exc:
                 print(f"::warning::Failed to parse LLM storyboard JSON ({exc}); falling back to RSS storyboard.", file=sys.stderr)
 
@@ -673,9 +829,36 @@ def main() -> None:
             "tags": ["AI新闻", "硅谷AI", "大模型", "Shorts"],
         }
 
+    wechat_title, wechat_desc = build_wechat_copy(report_date, briefing_md, yt_meta, wechat_meta)
+    yt_meta["wechat_title"] = wechat_title
+    yt_meta["wechat_description"] = wechat_desc
+
+    briefing_with_wechat = inject_wechat_section_into_report(
+        briefing_md,
+        wechat_title,
+        wechat_desc,
+        video_url=args.video_url.strip(),
+        cover_url=args.cover_url.strip(),
+    )
+    report_out.write_text(briefing_with_wechat.strip() + "\n", encoding="utf-8")
+    print(f"    Saved report (with WeChat Channels copy): {report_out}")
+
+    if wechat_copy_out is not None:
+        wechat_copy_out.write_text(
+            format_wechat_text_file(
+                report_date,
+                wechat_title,
+                wechat_desc,
+                video_url=args.video_url.strip(),
+                cover_url=args.cover_url.strip(),
+            ),
+            encoding="utf-8",
+        )
+        print(f"    Saved WeChat Channels copy file: {wechat_copy_out}")
+
     storyboard_out.write_text(json.dumps(storyboard, ensure_ascii=False, indent=2), encoding="utf-8")
     meta_out.write_text(json.dumps(yt_meta, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"    Saved storyboard ({len(storyboard['scenes'])} scenes) & YouTube metadata.")
+    print(f"    Saved storyboard ({len(storyboard['scenes'])} scenes) & YouTube/WeChat metadata.")
 
 
 if __name__ == "__main__":
