@@ -26,7 +26,7 @@ on:
         type: boolean
         default: false
       skip_gdrive:
-        description: '本次运行跳过上传 Google Drive Webhook'
+        description: '本次运行跳过上传 Google Drive（马斯克与黄仁勋每日简报/）'
         required: false
         type: boolean
         default: false
@@ -89,7 +89,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
-          GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID }}
+          GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID || '1osQpcPspkFrq5thRl4wqHXsoDh6K9slU' }}
           GDRIVE_WEBHOOK_URL: ${{ secrets.GDRIVE_WEBHOOK_URL }}
           GDRIVE_WEBHOOK_SECRET: ${{ secrets.GDRIVE_WEBHOOK_SECRET }}
           GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}

@@ -9,7 +9,7 @@ Environment variables:
   - GDRIVE_CLIENT_ID
   - GDRIVE_CLIENT_SECRET
   - GDRIVE_REFRESH_TOKEN
-  - GDRIVE_SILICON_VALLEY_FOLDER_ID (optional, defaults to 反重力测试/ folder ID)
+  - GDRIVE_SILICON_VALLEY_FOLDER_ID (optional, defaults to 硅谷AI前沿每日情报/ folder ID)
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-DEFAULT_FOLDER_ID = "1qImGygPuu3vJV29_2b3OX0YVSu9MoRPe"
+DEFAULT_FOLDER_ID = "1jiGTzGnYIgkicdyuo6xFXWHZsOtFADPA"
 
 
 def get_access_token(client_id: str, client_secret: str, refresh_token: str) -> str:
@@ -180,7 +180,7 @@ def main() -> None:
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "")
     if summary_path and results:
         with open(summary_path, "a", encoding="utf-8") as sf:
-            sf.write("\n## Google Drive 同步成功（反重力测试/）\n\n")
+            sf.write("\n## Google Drive 同步成功（硅谷AI前沿每日情报/）\n\n")
             for res in results:
                 sf.write(f"- **{res.get('name')}**：{res.get('webViewLink', res.get('id'))}\n")
 
