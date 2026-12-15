@@ -110,6 +110,8 @@ def guess_mime(path: Path) -> str:
         return "image/png"
     if ext == ".md":
         return "text/markdown"
+    if ext == ".txt":
+        return "text/plain; charset=utf-8"
     if ext == ".json":
         return "application/json"
     return mimetypes.guess_type(path.name)[0] or "application/octet-stream"

@@ -71,6 +71,49 @@ https://example.com/video.mp4
             sv_urls["meta"].endswith("/silicon-valley-ai-daily/silicon_valley_ai_daily_2026-12-09_meta.json")
         )
 
+    def test_silicon_valley_wechat_copy_helpers(self) -> None:
+        from scripts.silicon_valley_ai_pipeline import (
+            build_wechat_copy,
+            format_wechat_text_file,
+            inject_wechat_section_into_report,
+        )
+
+        briefing = (
+            "# 🤖 硅谷 AI 前沿每日情报 | 2026-12-15\n\n"
+            "## 📌 今日核心速览 (30秒快读)\n"
+            "- **NVIDIA 突发对华合规芯片禁运**：暂停部分出口。\n"
+            "- **Google 发布多模态新品**：Lyria 4 曝光。\n"
+        )
+        title, desc = build_wechat_copy(
+            "2026-12-15",
+            briefing,
+            {"title": "英伟达暂停对华合规芯片！谷歌新品齐发 #Shorts", "description": "摘要 #Shorts"},
+            {"title": "英伟达暂停对华合规芯片！", "description": "12月15日硅谷AI看点：英伟达暂停部分对华合规芯片出货，谷歌曝光Lyria 4与Gemini Decision 2。#硅谷AI #人工智能 #大模型 #AI前沿 #科技早报"},
+        )
+        self.assertEqual(title, "英伟达暂停对华合规芯片！")
+        self.assertNotIn("#Shorts", desc)
+        self.assertIn("#硅谷AI", desc)
+
+        txt = format_wechat_text_file("2026-12-15", title, desc, video_url="https://example.com/v.mp4")
+        parsed_title, parsed_desc, parsed_tags = parse_musk_wechat_copy(txt, "2026-12-15")
+        self.assertEqual(parsed_title, "英伟达暂停对华合规芯片")
+        self.assertIn("英伟达暂停部分对华合规芯片出货", parsed_desc)
+        self.assertIn("硅谷AI", parsed_tags)
+
+        injected = inject_wechat_section_into_report(briefing, title, desc, video_url="https://example.com/v.mp4")
+        self.assertIn("## 微信视频号一键发布素材（可直接复制）", injected)
+        self.assertIn(f"- **短标题**：{title}", injected)
+        # Idempotent on repeated injection
+        self.assertEqual(inject_wechat_section_into_report(injected, title, desc), injected)
+
+        # parse_sv_ai_meta prefers dedicated wechat_title / wechat_description
+        p_title, p_desc, _ = parse_sv_ai_meta(
+            {"title": "超长YouTube标题 #Shorts", "description": "YT简介 #Shorts", "wechat_title": title, "wechat_description": desc},
+            "2026-12-15",
+        )
+        self.assertEqual(p_title, "英伟达暂停对华合规芯片")
+        self.assertIn("Lyria 4", p_desc)
+
 
 if __name__ == "__main__":
     unittest.main()

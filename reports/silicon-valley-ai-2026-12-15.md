@@ -1,5 +1,21 @@
 # 🤖 硅谷 AI 前沿每日情报 | 2026-12-15
 
+- **竖屏配音短视频**：[点击观看 / 下载今日 MP4（9:16 配音+字幕）](https://github.com/xuebinxu0724-arch/musk-jensen-daily-news/releases/download/silicon-valley-ai-daily/silicon_valley_ai_daily_2026-12-15.mp4)
+- **视频号高清封面**：[点击下载今日 9:16 封面图 JPG](https://github.com/xuebinxu0724-arch/musk-jensen-daily-news/releases/download/silicon-valley-ai-daily/silicon_valley_ai_daily_2026-12-15_cover.jpg)
+
+---
+
+## 微信视频号一键发布素材（可直接复制）
+
+- **短标题**：英伟达暂停对华合规芯片！谷歌新品齐发
+- **正文与话题标签**：
+
+```text
+12月15日硅谷AI前沿看点：英伟达突发暂停部分对华合规AI芯片出货，并向亚马逊提供先买后付采购额度；谷歌曝光Lyria 4音乐模型与Gemini Decision 2，并推出Gemini Transcribe Live 1；OpenAI密集游说华盛顿推动联邦与全球AI监管机构构想。#硅谷AI #人工智能 #大模型 #英伟达 #科技早报
+```
+
+---
+
 ## 📌 今日核心速览 (30秒快读)
 - **NVIDIA 突发对华合规芯片禁运**：据路透社等多家媒体报道，NVIDIA 已暂停向中国市场出口部分符合美国现行出口规则的 AI 芯片，引发供应链地缘政治强震。
 - **Google 密集布局多模态与智能体**：全面曝光未上市的 Lyria 4 音乐模型与 Gemini Decision 2，并正式发布 Gemini Transcribe Live 1 及升级版 Gemini Live 语音助手。
