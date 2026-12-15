@@ -275,6 +275,7 @@ def main(argv: list[str] | None = None) -> int:
                 filename=drive_filename,
                 content=report_md,
                 config=config,
+                subfolder=report_date,
             )
             media_assets: list[tuple[Path, str]] = []
             if video_generated and video_path is not None:
@@ -284,7 +285,7 @@ def main(argv: list[str] | None = None) -> int:
             if publish_copy is not None and args.wechat_copy_out:
                 media_assets.append((Path(args.wechat_copy_out), f"{report_date}-视频号发布文案.txt"))
             if media_assets:
-                upload_daily_media_to_gdrive(media_assets, config=config)
+                upload_daily_media_to_gdrive(media_assets, config=config, subfolder=report_date)
         except Exception as exc:  # noqa: BLE001
             logger.error("Google Drive upload failed: %s", exc)
             had_error = True

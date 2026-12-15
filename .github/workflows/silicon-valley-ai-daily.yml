@@ -147,11 +147,12 @@ jobs:
           GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
           GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
           GDRIVE_SILICON_VALLEY_FOLDER_ID: ${{ secrets.GDRIVE_SILICON_VALLEY_FOLDER_ID || '1jiGTzGnYIgkicdyuo6xFXWHZsOtFADPA' }}
+          REPORT_DATE: ${{ steps.meta.outputs.report_date }}
           VIDEO_FILE: ${{ steps.meta.outputs.video_file }}
           COVER_FILE: ${{ steps.meta.outputs.cover_file }}
           REPORT_FILE: ${{ steps.meta.outputs.report_file }}
         run: |
-          python3 scripts/upload_to_gdrive.py "$VIDEO_FILE" "$COVER_FILE" "$REPORT_FILE"
+          python3 scripts/upload_to_gdrive.py --subfolder "$REPORT_DATE" "$VIDEO_FILE" "$COVER_FILE" "$REPORT_FILE"
 
       - name: Publish automatically to YouTube Shorts
         if: ${{ steps.meta.outputs.skip_all != 'true' && inputs.skip_youtube != true }}
