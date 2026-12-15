@@ -18,7 +18,7 @@ on:
         type: boolean
         default: false
       skip_gdrive:
-        description: '跳过自动上传 Google Drive（反重力测试/）'
+        description: '跳过自动上传 Google Drive（硅谷AI前沿每日情报/）'
         required: false
         type: boolean
         default: false
@@ -139,14 +139,14 @@ jobs:
           fi
           gh release upload silicon-valley-ai-daily "$VIDEO_FILE" "$COVER_FILE" "$META_FILE" --clobber
 
-      - name: Sync video, cover, and Markdown briefing to Google Drive (反重力测试/)
+      - name: Sync video, cover, and Markdown briefing to Google Drive (硅谷AI前沿每日情报/)
         if: ${{ steps.meta.outputs.skip_all != 'true' && inputs.skip_gdrive != true }}
         continue-on-error: true
         env:
           GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
           GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
           GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
-          GDRIVE_SILICON_VALLEY_FOLDER_ID: ${{ secrets.GDRIVE_SILICON_VALLEY_FOLDER_ID }}
+          GDRIVE_SILICON_VALLEY_FOLDER_ID: ${{ secrets.GDRIVE_SILICON_VALLEY_FOLDER_ID || '1jiGTzGnYIgkicdyuo6xFXWHZsOtFADPA' }}
           VIDEO_FILE: ${{ steps.meta.outputs.video_file }}
           COVER_FILE: ${{ steps.meta.outputs.cover_file }}
           REPORT_FILE: ${{ steps.meta.outputs.report_file }}
