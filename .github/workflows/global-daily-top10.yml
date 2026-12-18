@@ -99,7 +99,7 @@ jobs:
           MD_FILE: ${{ steps.meta.outputs.md_file }}
           SKIP_GDRIVE: ${{ inputs.skip_gdrive }}
         run: |
-          ARGS=(--date "$REPORT_DATE" --out-dir "$OUT_DIR" --md-out "$MD_FILE")
+          ARGS=(--date "$REPORT_DATE" --out-dir "$OUT_DIR" --md-out "$MD_FILE" --require-llm)
           if [ "$SKIP_GDRIVE" != "true" ]; then
             ARGS+=(--upload-gdrive)
           fi

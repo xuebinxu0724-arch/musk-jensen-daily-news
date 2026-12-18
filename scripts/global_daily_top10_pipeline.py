@@ -161,8 +161,21 @@ def list_available_gemini_flash_models(api_key: str, exclude: set[str]) -> list[
         print(f"Warning: could not list Gemini models: {exc}", file=sys.stderr)
         return []
 
-    skip_tokens = ("image", "tts", "audio", "embedding", "robotics", "computer-use", "live", "omni")
-    candidates: list[str] = []
+    skip_tokens = (
+        "image",
+        "tts",
+        "audio",
+        "embedding",
+        "robotics",
+        "computer-use",
+        "live",
+        "omni",
+        "veo",
+        "imagen",
+    )
+    flash_ga: list[str] = []
+    flash_preview: list[str] = []
+    pro_models: list[str] = []
     for entry in data.get("models") or []:
         methods = entry.get("supportedGenerationMethods") or []
         if "generateContent" not in methods:
@@ -171,18 +184,44 @@ def list_available_gemini_flash_models(api_key: str, exclude: set[str]) -> list[
         lower = name.lower()
         if not name or name in exclude:
             continue
-        if "gemini" not in lower or "flash" not in lower:
+        if "gemini" not in lower:
             continue
         if any(tok in lower for tok in skip_tokens):
             continue
-        candidates.append(name)
-    candidates.sort(reverse=True)
-    return candidates
+        if "flash" in lower:
+            if "preview" in lower or "exp" in lower:
+                flash_preview.append(name)
+            else:
+                flash_ga.append(name)
+        elif "pro" in lower:
+            pro_models.append(name)
+    flash_ga.sort(reverse=True)
+    flash_preview.sort(reverse=True)
+    pro_models.sort(reverse=True)
+    return flash_ga + flash_preview + pro_models
 
 
-def call_gemini_json(api_key: str, prompt: str) -> dict:
-    models = ["gemini-flash-lite-latest", "gemini-flash-latest"]
-    models.extend(list_available_gemini_flash_models(api_key, exclude=set(models))[:3])
+def call_gemini_json(
+    api_key: str,
+    prompt: str,
+    preferred_model: str | None = None,
+    return_model: bool = False,
+):
+    seed_models = [
+        "gemini-2.5-flash",
+        "gemini-flash-latest",
+        "gemini-2.5-flash-lite",
+        "gemini-flash-lite-latest",
+        "gemini-2.5-pro",
+    ]
+    models: list[str] = []
+    if preferred_model:
+        models.append(preferred_model)
+    for m in seed_models:
+        if m not in models:
+            models.append(m)
+    discovered = list_available_gemini_flash_models(api_key, exclude=set(models))
+    models.extend(discovered[:6])
     last_err: Exception | None = None
 
     for model in models:
@@ -196,7 +235,7 @@ def call_gemini_json(api_key: str, prompt: str) -> dict:
         }
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         account_blocked = False
-        for attempt in range(3):
+        for attempt in range(2):
             req = urllib.request.Request(
                 url,
                 data=body,
@@ -204,7 +243,7 @@ def call_gemini_json(api_key: str, prompt: str) -> dict:
                 method="POST",
             )
             try:
-                with urllib.request.urlopen(req, timeout=120) as resp:
+                with urllib.request.urlopen(req, timeout=45) as resp:
                     data = json.loads(resp.read().decode("utf-8"))
                 candidates = data.get("candidates") or []
                 parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
@@ -212,7 +251,7 @@ def call_gemini_json(api_key: str, prompt: str) -> dict:
                 if raw:
                     parsed = extract_json_object(raw)
                     print(f"Gemini JSON succeeded with model={model}")
-                    return parsed
+                    return (parsed, model) if return_model else parsed
             except urllib.error.HTTPError as exc:
                 err_txt = exc.read().decode("utf-8", errors="replace")[:400]
                 last_err = RuntimeError(f"{model} HTTP {exc.code}: {err_txt}")
@@ -224,20 +263,31 @@ def call_gemini_json(api_key: str, prompt: str) -> dict:
                 if exc.code in {401, 402, 403}:
                     account_blocked = True
                     break
-                if exc.code in {429, 500, 502, 503, 504} and attempt < 2:
-                    time.sleep(2.5 * (2**attempt))
+                if exc.code == 404:
+                    break
+                if exc.code in {429, 500, 502, 503, 504} and attempt < 1:
+                    time.sleep(2.5)
                     continue
                 break
             except Exception as exc:
                 last_err = exc
                 print(f"Warning: {model} attempt {attempt + 1} failed: {exc}", file=sys.stderr)
-                if attempt < 2:
+                if attempt < 1:
                     time.sleep(2.0)
                     continue
                 break
         if account_blocked:
             break
     raise RuntimeError(f"All Gemini models failed: {last_err}")
+
+
+def count_chinese_titles(data: dict) -> int:
+    items = data.get("items") or []
+    return sum(
+        1
+        for it in items
+        if isinstance(it, dict) and bool(re.search(r"[\u4e00-\u9fff]", str(it.get("title") or "")))
+    )
 
 
 def extract_json_object(text: str) -> dict:
@@ -852,6 +902,11 @@ def main() -> None:
     parser.add_argument("--md-out", default="", help="Optional Markdown summary archive output path")
     parser.add_argument("--upload-gdrive", action="store_true", help="Upload text reports to Google Drive")
     parser.add_argument("--gdrive-parent-id", default="", help="Google Drive parent folder ID (每日文本日报)")
+    parser.add_argument(
+        "--require-llm",
+        action="store_true",
+        help="Fail instead of publishing English RSS fallback if Gemini fails or outputs non-Chinese titles",
+    )
     args = parser.parse_args()
 
     now_van = datetime.now(TZ_VANCOUVER)
@@ -868,14 +923,28 @@ def main() -> None:
     )
 
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    working_model: str | None = None
+    global_llm_ok = False
+    social_llm_ok = False
     if api_key:
         try:
-            raw_global = call_gemini_json(api_key, build_global_prompt(report_date, global_pool))
+            raw_global, working_model = call_gemini_json(
+                api_key,
+                build_global_prompt(report_date, global_pool),
+                return_model=True,
+            )
+            global_llm_ok = True
         except Exception as exc:
             print(f"Warning: Gemini global Top 10 failed, using deterministic fallback: {exc}", file=sys.stderr)
             raw_global = {}
         try:
-            raw_social = call_gemini_json(api_key, build_social_prompt(report_date, social_pool))
+            raw_social, working_model = call_gemini_json(
+                api_key,
+                build_social_prompt(report_date, social_pool),
+                preferred_model=working_model,
+                return_model=True,
+            )
+            social_llm_ok = True
         except Exception as exc:
             print(f"Warning: Gemini social Top 10 failed, using deterministic fallback: {exc}", file=sys.stderr)
             raw_social = {}
@@ -899,6 +968,20 @@ def main() -> None:
         report_date=report_date,
         max_china_items=2,
     )
+
+    global_zh_count = count_chinese_titles(global_data)
+    social_zh_count = count_chinese_titles(social_data)
+    print(
+        f"Title language check: global_zh={global_zh_count}/10 (llm_ok={global_llm_ok}), "
+        f"social_zh={social_zh_count}/10 (llm_ok={social_llm_ok})"
+    )
+    if args.require_llm and (not global_llm_ok or not social_llm_ok or global_zh_count < 7 or social_zh_count < 7):
+        raise RuntimeError(
+            "Aborting publish because LLM Chinese generation was incomplete "
+            f"(global_llm_ok={global_llm_ok}, social_llm_ok={social_llm_ok}, "
+            f"global_zh={global_zh_count}/10, social_zh={social_zh_count}/10). "
+            "Skipping Drive upload and dedup archive commit so backup trigger can retry cleanly."
+        )
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)

@@ -182,6 +182,16 @@ class TestGlobalDailyTop10Pipeline(unittest.TestCase):
         china_count = sum(1 for it in norm["items"] if pipeline.is_china_item(it))
         self.assertLessEqual(china_count, 2)
 
+    def test_count_chinese_titles_distinguishes_english_fallback(self):
+        english_data = {
+            "items": [{"title": f"English headline {i}"} for i in range(10)]
+        }
+        chinese_data = {
+            "items": [{"title": f"全球热点新闻第{i}条"} for i in range(8)]
+            + [{"title": "English item 1"}, {"title": "English item 2"}]
+        }
+        self.assertEqual(pipeline.count_chinese_titles(english_data), 0)
+        self.assertEqual(pipeline.count_chinese_titles(chinese_data), 8)
 
 
 if __name__ == "__main__":
