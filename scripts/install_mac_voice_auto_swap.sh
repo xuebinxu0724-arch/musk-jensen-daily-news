@@ -11,9 +11,16 @@ LOG_PATH="$LOG_DIR/hot-news-voice-swap.log"
 
 mkdir -p "$BIN_DIR" "$LOCAL_BIN" "$PLIST_DIR" "$LOG_DIR"
 
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+
 if [ ! -f "$HOME/voice-clone/ref.wav" ] || [ ! -f "$HOME/voice-clone/ref.txt" ]; then
   echo "ERROR: Missing $HOME/voice-clone/ref.wav or $HOME/voice-clone/ref.txt" >&2
   exit 1
+fi
+
+if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+  echo "0/4 Installing ffmpeg via Homebrew (required for lossless audio remux)..."
+  brew install ffmpeg
 fi
 
 echo "1/4 Downloading latest Mac M5 voice-swap scripts..."
