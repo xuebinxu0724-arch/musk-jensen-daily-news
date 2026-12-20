@@ -580,6 +580,51 @@ class PipelineTests(unittest.TestCase):
         upload_body = mock_open.call_args_list[4].args[0].data.decode("utf-8")
         self.assertIn("date_dir_15", upload_body)
 
+    def test_burned_subtitles_disabled_by_default(self) -> None:
+        from src.storyboard import build_fallback_storyboard
+        from src.video_generator import _should_burn_subtitles, render_daily_video
+
+        with patch.dict("os.environ", {"BURN_SUBTITLES": ""}, clear=False):
+            self.assertFalse(_should_burn_subtitles())
+        with patch.dict("os.environ", {"BURN_SUBTITLES": "true"}, clear=False):
+            self.assertTrue(_should_burn_subtitles())
+        self.assertFalse(_should_burn_subtitles(explicit=False))
+        self.assertTrue(_should_burn_subtitles(explicit=True))
+
+        sb = build_fallback_storyboard("2026-12-20", {"musk": [], "jensen": []})
+        captured_cmds: list[list[str]] = []
+
+        def fake_run(cmd: list[str], **_kwargs) -> None:
+            captured_cmds.append(cmd)
+            Path(cmd[-1]).write_bytes(b"fake-mp4")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_mp4 = Path(tmp) / "out.mp4"
+            with (
+                patch("shutil.which", return_value="/usr/bin/ffmpeg"),
+                patch("src.video_generator._find_edge_tts", return_value="/usr/bin/edge-tts"),
+                patch("src.video_generator._find_first_existing", return_value="/usr/share/fonts/test.ttc"),
+                patch(
+                    "src.video_generator._build_voice_track",
+                    return_value=(Path(tmp) / "voice.wav", [5.0, 8.0, 8.0, 8.0, 6.0], [(0.5, 2.0, "测试")], 33.2),
+                ),
+                patch("src.video_generator._render_bgm_wav", return_value=None),
+                patch("src.video_generator._make_outro_background", return_value=Path(tmp) / "bg.jpg"),
+                patch("src.video_generator._resolve_background", return_value=Path(tmp) / "bg.jpg"),
+                patch("src.video_generator._render_cover_overlay"),
+                patch("src.video_generator._render_story_overlay"),
+                patch("src.video_generator._render_outro_overlay"),
+                patch("src.video_generator._build_scene_clip"),
+                patch("src.video_generator.write_ass_subtitles") as mock_ass,
+                patch("subprocess.run", side_effect=fake_run),
+                patch.dict("os.environ", {"BURN_SUBTITLES": ""}, clear=False),
+            ):
+                render_daily_video(sb, out_mp4)
+            mock_ass.assert_not_called()
+            self.assertEqual(len(captured_cmds), 1)
+            fc_idx = captured_cmds[0].index("-filter_complex") + 1
+            self.assertNotIn("ass='", captured_cmds[0][fc_idx])
+
 
 if __name__ == "__main__":
     unittest.main()
