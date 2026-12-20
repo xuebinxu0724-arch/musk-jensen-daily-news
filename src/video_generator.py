@@ -855,7 +855,22 @@ def render_cover_poster(storyboard: VideoStoryboard, output_jpg: Path) -> Path:
     return output_jpg
 
 
-def render_daily_video(storyboard: VideoStoryboard, output_mp4: Path) -> Path:
+def _should_burn_subtitles(explicit: bool | None = None) -> bool:
+    """Whether to hardcode bottom ASS subtitles into the rendered MP4.
+
+    Defaults to False so WeChat Channels / YouTube auto-captions do not stack on top
+    of a duplicate burned-in subtitle track. Set BURN_SUBTITLES=true to re-enable.
+    """
+    if explicit is not None:
+        return explicit
+    return os.environ.get("BURN_SUBTITLES", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def render_daily_video(
+    storyboard: VideoStoryboard,
+    output_mp4: Path,
+    burn_subtitles: bool | None = None,
+) -> Path:
     """Render the complete 9:16 voiced daily briefing video to output_mp4."""
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise RuntimeError("ffmpeg / ffprobe not installed.")
@@ -869,6 +884,7 @@ def render_daily_video(storyboard: VideoStoryboard, output_mp4: Path) -> Path:
         raise RuntimeError("Noto Sans CJK fonts not found. Install 'fonts-noto-cjk'.")
 
     output_mp4.parent.mkdir(parents=True, exist_ok=True)
+    enable_burned_subs = _should_burn_subtitles(burn_subtitles)
 
     with tempfile.TemporaryDirectory(prefix="daily_video_") as tmp_str:
         work_dir = Path(tmp_str)
@@ -879,12 +895,16 @@ def render_daily_video(storyboard: VideoStoryboard, output_mp4: Path) -> Path:
             storyboard.outro_narration,
         ]
 
-        logger.info("Synthesizing Neural Chinese TTS (%s) & synced subtitles...", DEFAULT_VOICE)
+        if enable_burned_subs:
+            logger.info("Synthesizing Neural Chinese TTS (%s) & synced subtitles...", DEFAULT_VOICE)
+        else:
+            logger.info("Synthesizing Neural Chinese TTS (%s) (burned-in subtitles disabled)...", DEFAULT_VOICE)
         voice_wav, scene_durations, cues, total_duration = _build_voice_track(
             scene_scripts, work_dir, edge_tts_bin
         )
         ass_path = work_dir / "subtitles.ass"
-        write_ass_subtitles(cues, ass_path)
+        if enable_burned_subs:
+            write_ass_subtitles(cues, ass_path)
 
         logger.info("Rendering Studio SoundFont BGM (%.1fs)...", total_duration)
         bgm_wav = _render_bgm_wav(work_dir, total_duration)
@@ -926,14 +946,17 @@ def render_daily_video(storyboard: VideoStoryboard, output_mp4: Path) -> Path:
             acc += dur - XFADE
             offsets.append(acc)
 
-        ass_escaped = str(ass_path).replace("\\", "/").replace(":", "\\:")
+        final_v_chain = f"[v3][4:v]xfade=transition=fade:duration={XFADE}:offset={offsets[3]:.2f},"
+        if enable_burned_subs:
+            ass_escaped = str(ass_path).replace("\\", "/").replace(":", "\\:")
+            final_v_chain += f"ass='{ass_escaped}',"
+        final_v_chain += f"fade=t=out:st={total_duration - 0.7:.2f}:d=0.7,format=yuv420p[vout]"
+
         fc_parts = [
             f"[0:v][1:v]xfade=transition=fade:duration={XFADE}:offset={offsets[0]:.2f}[v1]",
             f"[v1][2:v]xfade=transition=fade:duration={XFADE}:offset={offsets[1]:.2f}[v2]",
             f"[v2][3:v]xfade=transition=fade:duration={XFADE}:offset={offsets[2]:.2f}[v3]",
-            f"[v3][4:v]xfade=transition=fade:duration={XFADE}:offset={offsets[3]:.2f},"
-            f"ass='{ass_escaped}',"
-            f"fade=t=out:st={total_duration - 0.7:.2f}:d=0.7,format=yuv420p[vout]",
+            final_v_chain,
         ]
 
         cmd = ["ffmpeg", "-y"]
