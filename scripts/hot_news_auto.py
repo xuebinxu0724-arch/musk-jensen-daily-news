@@ -2,14 +2,16 @@
 """One-click 《社会热点新闻》 short-video pipeline (no Antigravity agent required).
 
 news text -> (optional) Gemini Google-Search fact brief -> Gemini storyboard JSON
--> Gemini / Imagen 9:16 documentary photos -> scripts/hot_news_video_builder.py
--> keywords.md -> Google Drive `全球每日热点新闻榜前十/社会热点新闻/<YYYY-MM-DD_主题>/`
+-> 9:16 documentary photos (Gemini/Imagen AI -> optional Pexels -> free Openverse & Wikimedia Commons -> gradient)
+-> scripts/hot_news_video_builder.py -> keywords.md
+-> Google Drive `全球每日热点新闻榜前十/社会热点新闻/<YYYY-MM-DD_主题>/`
    (3 deliverables + `_voice_swap/` sidecar so the Mac M5 swaps in the user's own voice).
 
 Env:
   GEMINI_API_KEY                       (required)
   GDRIVE_CLIENT_ID / GDRIVE_CLIENT_SECRET / GDRIVE_REFRESH_TOKEN  (for --upload-gdrive)
   HOT_NEWS_GDRIVE_FOLDER_ID            (optional, defaults to 社会热点新闻 folder)
+  PEXELS_API_KEY                       (optional, free Pexels vertical photo search)
   FISH_* / MINIMAX_*                   (optional cloud voice clone, see voice_tts.py)
 """
 
@@ -17,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import io
 import json
 import os
 import re
@@ -25,6 +28,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -35,6 +39,7 @@ from global_daily_top10_pipeline import call_gemini_json  # noqa: E402
 DEFAULT_HOT_NEWS_FOLDER_ID = "1ReeCnwSCZL4ooZLHwsH72RsDAscHdks0"  # 全球每日热点新闻榜前十/社会热点新闻
 API_ROOT = "https://generativelanguage.googleapis.com/v1beta"
 TZ = ZoneInfo("America/Vancouver")
+UA = "HotNewsVideoBot/1.0 (https://github.com/xuebinxu0724-arch/musk-jensen-daily-news)"
 
 
 # ----------------------------------------------------------------------------- Gemini helpers
@@ -61,7 +66,7 @@ def _list_models(api_key: str) -> list[dict]:
 
 def gemini_text(api_key: str, prompt: str, *, grounded: bool = False, models: list[str] | None = None) -> str:
     """Plain-text Gemini call with optional Google Search grounding and model fallback."""
-    candidates = models or ["gemini-flash-latest", "gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-2.5-flash-lite"]
+    candidates = models or ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-flash-latest"]
     last_err: Exception | None = None
     for model in candidates:
         payload: dict = {
@@ -73,7 +78,7 @@ def gemini_text(api_key: str, prompt: str, *, grounded: bool = False, models: li
         url = f"{API_ROOT}/models/{model}:generateContent?key={urllib.parse.quote(api_key)}"
         for attempt in range(2):
             try:
-                data = _post_json(url, payload)
+                data = _post_json(url, payload, timeout=90)
                 parts = (data.get("candidates") or [{}])[0].get("content", {}).get("parts", [])
                 text = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
                 if text:
@@ -95,7 +100,7 @@ def gemini_text(api_key: str, prompt: str, *, grounded: bool = False, models: li
     raise RuntimeError(f"All Gemini text models failed: {last_err}")
 
 
-# ----------------------------------------------------------------------------- Image generation
+# ----------------------------------------------------------------------------- Image fetching / generation
 def _image_model_candidates(api_key: str) -> tuple[list[str], list[str]]:
     gemini_img: list[str] = []
     imagen: list[str] = []
@@ -107,21 +112,50 @@ def _image_model_candidates(api_key: str) -> tuple[list[str], list[str]]:
             imagen.append(name)
         elif "gemini" in low and "image" in low and "generateContent" in methods:
             gemini_img.append(name)
-    # Prefer GA over preview, newest first
     key = lambda n: ("preview" in n or "exp" in n, [-int(x) for x in re.findall(r"\d+", n)[:2]])  # noqa: E731
     gemini_img.sort(key=key)
     imagen.sort(key=key)
     return gemini_img, imagen
 
 
-def generate_image(api_key: str, prompt: str, out_base: Path, models: tuple[list[str], list[str]]) -> Path | None:
+def _save_verified_jpeg(raw: bytes, out_base: Path, min_side: int = 500) -> Path | None:
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(raw)) as im:
+            im.load()
+            if max(im.size) < min_side:
+                return None
+            out = out_base.with_suffix(".jpg")
+            im.convert("RGB").save(out, format="JPEG", quality=92)
+            return out
+    except Exception:
+        return None
+
+
+def _download_photo(url: str, out_base: Path) -> Path | None:
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            if resp.status != 200:
+                return None
+            return _save_verified_jpeg(resp.read(), out_base)
+    except Exception:
+        return None
+
+
+def _try_gemini_image(api_key: str, prompt: str, out_base: Path, models: tuple[list[str], list[str]]) -> tuple[Path | None, bool]:
+    """Returns (image_path, quota_exhausted_all)."""
     full_prompt = (
         f"{prompt}\n\nStyle: authentic editorial documentary photograph, The Economist / BBC / Reuters photojournalism, "
         "natural light, realistic, cinematic depth of field, vertical 9:16 composition, no text, no captions, "
         "no watermarks, no logos."
     )
     gemini_img, imagen = models
+    tried = 0
+    quota_hits = 0
     for model in gemini_img:
+        tried += 1
         url = f"{API_ROOT}/models/{model}:generateContent?key={urllib.parse.quote(api_key)}"
         for cfg in (
             {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": "9:16"}},
@@ -132,18 +166,21 @@ def generate_image(api_key: str, prompt: str, out_base: Path, models: tuple[list
                 for part in (data.get("candidates") or [{}])[0].get("content", {}).get("parts", []):
                     inline = part.get("inlineData") or part.get("inline_data")
                     if inline and inline.get("data"):
-                        ext = ".png" if "png" in inline.get("mimeType", inline.get("mime_type", "")) else ".jpg"
-                        out = out_base.with_suffix(ext)
-                        out.write_bytes(base64.b64decode(inline["data"]))
-                        print(f"  image OK via {model}")
-                        return out
+                        out = _save_verified_jpeg(base64.b64decode(inline["data"]), out_base)
+                        if out:
+                            print(f"  image OK via {model}")
+                            return out, False
             except urllib.error.HTTPError as exc:
-                print(f"  Warning: {model} HTTP {exc.code}: {exc.read().decode('utf-8', 'replace')[:200]}", file=sys.stderr)
-                if exc.code in {403, 404, 429}:
+                print(f"  Warning: {model} HTTP {exc.code}", file=sys.stderr)
+                if exc.code in {403, 429}:
+                    quota_hits += 1
+                    break
+                if exc.code == 404:
                     break
             except Exception as exc:
                 print(f"  Warning: {model} failed: {exc}", file=sys.stderr)
     for model in imagen:
+        tried += 1
         url = f"{API_ROOT}/models/{model}:predict?key={urllib.parse.quote(api_key)}"
         try:
             data = _post_json(
@@ -153,19 +190,102 @@ def generate_image(api_key: str, prompt: str, out_base: Path, models: tuple[list
             )
             preds = data.get("predictions") or []
             if preds and preds[0].get("bytesBase64Encoded"):
-                out = out_base.with_suffix(".png")
-                out.write_bytes(base64.b64decode(preds[0]["bytesBase64Encoded"]))
-                print(f"  image OK via {model}")
-                return out
+                out = _save_verified_jpeg(base64.b64decode(preds[0]["bytesBase64Encoded"]), out_base)
+                if out:
+                    print(f"  image OK via {model}")
+                    return out, False
         except urllib.error.HTTPError as exc:
-            print(f"  Warning: {model} HTTP {exc.code}: {exc.read().decode('utf-8', 'replace')[:200]}", file=sys.stderr)
+            print(f"  Warning: {model} HTTP {exc.code}", file=sys.stderr)
+            if exc.code in {403, 429}:
+                quota_hits += 1
         except Exception as exc:
             print(f"  Warning: {model} failed: {exc}", file=sys.stderr)
+    return None, (tried > 0 and quota_hits == tried)
+
+
+def _try_pexels(query: str, out_base: Path, used_urls: set[str]) -> Path | None:
+    key = os.environ.get("PEXELS_API_KEY", "").strip()
+    if not key:
+        return None
+    url = "https://api.pexels.com/v1/search?" + urllib.parse.urlencode(
+        {"query": query, "orientation": "portrait", "per_page": 8}
+    )
+    try:
+        req = urllib.request.Request(url, headers={"Authorization": key, "User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            photos = json.loads(resp.read().decode("utf-8")).get("photos") or []
+        for p in photos:
+            src = (p.get("src") or {}).get("large2x") or (p.get("src") or {}).get("large")
+            if src and src not in used_urls:
+                out = _download_photo(src, out_base)
+                if out:
+                    used_urls.add(src)
+                    print(f"  image OK via pexels ({query})")
+                    return out
+    except Exception as exc:
+        print(f"  Warning: pexels failed ({query}): {exc}", file=sys.stderr)
+    return None
+
+
+def _try_openverse(query: str, out_base: Path, used_urls: set[str]) -> Path | None:
+    url = "https://api.openverse.org/v1/images/?" + urllib.parse.urlencode({"q": query, "page_size": 10})
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            results = json.loads(resp.read().decode("utf-8")).get("results") or []
+        # Prefer taller/larger real photographs
+        results.sort(key=lambda r: ((r.get("height") or 0) >= (r.get("width") or 1), (r.get("width") or 0)), reverse=True)
+        for item in results:
+            img_url = item.get("url") or ""
+            if not img_url or img_url in used_urls or (item.get("width") or 0) < 700:
+                continue
+            out = _download_photo(img_url, out_base)
+            if out:
+                used_urls.add(img_url)
+                print(f"  image OK via openverse ({query})")
+                return out
+    except Exception as exc:
+        print(f"  Warning: openverse failed ({query}): {exc}", file=sys.stderr)
+    return None
+
+
+def _try_wikimedia(query: str, out_base: Path, used_urls: set[str]) -> Path | None:
+    url = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(
+        {
+            "action": "query",
+            "generator": "search",
+            "gsrsearch": query,
+            "gsrnamespace": "6",
+            "gsrlimit": "8",
+            "prop": "imageinfo",
+            "iiprop": "url|size|mime",
+            "iiurlwidth": "1400",
+            "format": "json",
+        }
+    )
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            pages = list((json.loads(resp.read().decode("utf-8")).get("query") or {}).get("pages", {}).values())
+        for page in pages:
+            ii = (page.get("imageinfo") or [{}])[0]
+            if ii.get("mime") not in {"image/jpeg", "image/png"} or (ii.get("width") or 0) < 800:
+                continue
+            img_url = ii.get("thumburl") or ii.get("url") or ""
+            if not img_url or img_url in used_urls:
+                continue
+            out = _download_photo(img_url, out_base)
+            if out:
+                used_urls.add(img_url)
+                print(f"  image OK via wikimedia ({query})")
+                return out
+    except Exception as exc:
+        print(f"  Warning: wikimedia failed ({query}): {exc}", file=sys.stderr)
     return None
 
 
 def fallback_image(out_base: Path, idx: int) -> Path:
-    """Dark editorial gradient used only when no image model is available."""
+    """Dark editorial gradient used only when no photo source returns an image."""
     from PIL import Image, ImageDraw, ImageFilter
 
     palettes = [((18, 24, 38), (74, 32, 28)), ((14, 30, 36), (40, 62, 70)), ((28, 22, 18), (90, 70, 40))]
@@ -189,7 +309,9 @@ STORYBOARD_PROMPT = """你是《经济学人》/BBC 风格的中文短视频新�
 - 6–8 幕（scenes），每幕 2–3 句口播台词（lines），全片共 16–20 句；每句 14–28 个汉字，口语化、有节奏。
 - 第 1 幕是强钩子（核心数字/反差），最后一幕以一个 A/B 互动提问收尾，引导评论区留言。
 - 口播中的阿拉伯数字请写成适合朗读的中文（如“十九点一亿欧元”）；html 字段可保留阿拉伯数字，并用 <b>…</b> 高亮 1 个关键词。
-- image_prompt 用英文描述一张与该幕内容贴合的纪实新闻照片场景（不要出现文字、logo、可识别的真实名人面孔）。
+- 每幕提供两个配图字段：
+  - image_prompt：详细的英文纪实照片画面描述（供 AI 生图，不含文字/logo）。
+  - photo_keywords：2–3 个简洁英文摄影搜索词（供图库检索实拍新闻照，每幕不同，如 "European Commission Brussels"、"smartphone night"、"courthouse architecture"）。
 - slug 用英文小写下划线，结尾加 _news_{date_compact}；topic 是 6–16 个汉字的简短主题（用于文件夹名）。
 
 只输出 JSON，结构如下：
@@ -209,6 +331,7 @@ STORYBOARD_PROMPT = """你是《经济学人》/BBC 风格的中文短视频新�
       "location": "地点/机构（英文大写或中文）", "headline": "本幕事实卡片标题（≤18字）",
       "stat_num": "本幕关键数字", "stat_desc": "数字说明（≤14字）", "source": "信源，如 Reuters",
       "image_prompt": "English documentary photo description",
+      "photo_keywords": "two or three English words",
       "lines": [{{"spoken": "朗读用台词", "html": "字幕用台词，可含<b>高亮</b>"}}]
     }}
   ]
@@ -312,7 +435,7 @@ def run(news: str, out_root: Path, *, date: str, topic: str, research: bool, pro
             print(f"Warning: research step failed, using provided text only: {exc}", file=sys.stderr)
 
     print("1/5 Writing storyboard with Gemini...", flush=True)
-    spec = call_gemini_json(api_key, STORYBOARD_PROMPT.format(news=facts, **fmt))
+    spec = call_gemini_json(api_key, STORYBOARD_PROMPT.format(news=facts, **fmt), preferred_model="gemini-3.5-flash-lite")
     if not spec.get("scenes"):
         raise RuntimeError("Gemini storyboard has no scenes")
     slug = re.sub(r"[^a-z0-9_]+", "_", str(spec.get("slug") or f"hot_news_{fmt['date_compact']}").lower()).strip("_")
@@ -325,17 +448,49 @@ def run(news: str, out_root: Path, *, date: str, topic: str, research: bool, pro
     work.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"2/5 Generating {len(spec['scenes'])} documentary photos...", flush=True)
+    print(f"2/5 Preparing {len(spec['scenes'])} documentary photos...", flush=True)
     img_models = _image_model_candidates(api_key)
-    print(f"  image models: gemini={img_models[0][:3]} imagen={img_models[1][:3]}")
-    fallbacks = 0
+    gemini_img_quota_exhausted = False
+    used_urls: set[str] = set()
+    sources: Counter[str] = Counter()
+
     for i, scene in enumerate(spec["scenes"]):
+        base = work / f"scene_{i + 1:02d}"
         prompt = scene.get("image_prompt") or scene.get("headline") or topic
-        img = generate_image(api_key, prompt, work / f"scene_{i + 1:02d}", img_models)
+        kw_query = (scene.get("photo_keywords") or "").strip() or " ".join(re.findall(r"[A-Za-z]{3,}", prompt)[:3]) or "news city"
+        img: Path | None = None
+        src_name = ""
+
+        if not gemini_img_quota_exhausted and (img_models[0] or img_models[1]):
+            img, exhausted = _try_gemini_image(api_key, prompt, base, img_models)
+            if img:
+                src_name = "gemini"
+            elif exhausted:
+                gemini_img_quota_exhausted = True
+                print("  Gemini image models out of quota; switching to photo search for remaining scenes.", flush=True)
+
         if img is None:
-            fallbacks += 1
-            img = fallback_image(work / f"scene_{i + 1:02d}", i)
+            for name, fn in (("pexels", _try_pexels), ("openverse", _try_openverse), ("wikimedia", _try_wikimedia)):
+                img = fn(kw_query, base, used_urls)
+                if img:
+                    src_name = name
+                    break
+            # Broader 2-word retry if specific query missed
+            if img is None and len(kw_query.split()) > 2:
+                short_q = " ".join(kw_query.split()[:2])
+                for name, fn in (("openverse", _try_openverse), ("wikimedia", _try_wikimedia)):
+                    img = fn(short_q, base, used_urls)
+                    if img:
+                        src_name = name
+                        break
+
+        if img is None:
+            img = fallback_image(base, i)
+            src_name = "gradient"
+
+        sources[src_name] += 1
         scene["image"] = str(img)
+
     storyboard_path = work / "storyboard.json"
     storyboard_path.write_text(json.dumps(spec, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -353,9 +508,11 @@ def run(news: str, out_root: Path, *, date: str, topic: str, research: bool, pro
             video=Path(result["video"]).name,
             cover=cover_dst.name,
             duration=f"{int(dur // 60):02d}:{int(dur % 60):02d}",
-            storyboard=json.dumps({k: v for k, v in spec.items() if k != "scenes"} | {
-                "scenes": [{k: v for k, v in s.items() if k not in {"image", "image_prompt"}} for s in spec["scenes"]]
-            }, ensure_ascii=False),
+            storyboard=json.dumps(
+                {k: v for k, v in spec.items() if k != "scenes"}
+                | {"scenes": [{k: v for k, v in s.items() if k not in {"image", "image_prompt"}} for s in spec["scenes"]]},
+                ensure_ascii=False,
+            ),
             facts=facts,
         ),
     )
@@ -369,7 +526,7 @@ def run(news: str, out_root: Path, *, date: str, topic: str, research: bool, pro
         "duration_sec": dur,
         "voice_provider": result["voice_provider"],
         "needs_local_voice_swap": result["needs_local_voice_swap"],
-        "fallback_images": fallbacks,
+        "image_sources": dict(sources),
     }
     if upload:
         print("5/5 Uploading to Google Drive...", flush=True)
@@ -383,8 +540,6 @@ def run(news: str, out_root: Path, *, date: str, topic: str, research: bool, pro
             fh.write(f"## 🎬 {folder_name}\n\n")
             for k, v in summary.items():
                 fh.write(f"- **{k}**: {v}\n")
-            if fallbacks:
-                fh.write(f"\n> ⚠️ {fallbacks} 幕未能生成 AI 实拍图，已用纯色渐变底图代替。\n")
     return summary
 
 
