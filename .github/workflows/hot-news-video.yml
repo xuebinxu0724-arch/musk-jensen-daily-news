@@ -1,0 +1,100 @@
+name: Hot News Video (One-Click)
+
+# 一键出《社会热点新闻》短视频：粘贴新闻 → 自动写稿 / 生图 / 配乐 / 合成 / 上传 Google Drive
+# 触发方式：
+#   1. GitHub 网页或手机 App：Actions → Hot News Video (One-Click) → Run workflow
+#   2. 命令行：gh workflow run hot-news-video.yml -R xuebinxu0724-arch/musk-jensen-daily-news -f news="新闻内容或链接摘要"
+# 不消耗 Antigravity 额度；写稿与生图走仓库的 GEMINI_API_KEY。
+
+on:
+  workflow_dispatch:
+    inputs:
+      news:
+        description: '新闻内容（粘贴正文/摘要，可附信源链接）'
+        required: true
+        type: string
+      topic:
+        description: '文件夹短主题（可留空，AI 自动起）'
+        required: false
+        default: ''
+        type: string
+      date:
+        description: '日期 YYYY-MM-DD（留空=温哥华今天）'
+        required: false
+        default: ''
+        type: string
+      research:
+        description: '用 Google 搜索核实补充事实'
+        required: false
+        default: true
+        type: boolean
+      skip_gdrive:
+        description: '只生成不上传 Drive（调试用）'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hot-news-video-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install ffmpeg, FluidSynth, CJK fonts, Chrome deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fluidsynth fluid-soundfont-gm fonts-noto-cjk fonts-noto-cjk-extra
+          python -m pip install --quiet edge-tts numpy playwright pillow
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1; then
+            python -m playwright install --with-deps chromium
+            ln -sf "$(find ~/.cache/ms-playwright -type f -name chrome -path '*chrome-linux*' | head -1)" /usr/local/bin/chromium 2>/dev/null || sudo ln -sf "$(find ~/.cache/ms-playwright -type f -name chrome -path '*chrome-linux*' | head -1)" /usr/local/bin/chromium
+          fi
+          ls -l /usr/share/sounds/sf2/FluidR3_GM.sf2
+
+      - name: Generate video and upload to Google Drive
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          GDRIVE_REFRESH_TOKEN: ${{ secrets.GDRIVE_REFRESH_TOKEN }}
+          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
+          FISH_VOICE_ID: ${{ secrets.FISH_VOICE_ID }}
+          MINIMAX_API_KEY: ${{ secrets.MINIMAX_API_KEY }}
+          MINIMAX_VOICE_ID: ${{ secrets.MINIMAX_VOICE_ID }}
+          NEWS: ${{ inputs.news }}
+          TOPIC: ${{ inputs.topic }}
+          DATE_IN: ${{ inputs.date }}
+          RESEARCH: ${{ inputs.research }}
+          SKIP_GDRIVE: ${{ inputs.skip_gdrive }}
+        run: |
+          printf '%s' "$NEWS" > /tmp/news.txt
+          ARGS=(--news-file /tmp/news.txt --out-root /tmp/hot_news_auto --workers 4)
+          [ -n "$TOPIC" ] && ARGS+=(--topic "$TOPIC")
+          [ -n "$DATE_IN" ] && ARGS+=(--date "$DATE_IN")
+          [ "$RESEARCH" != "true" ] && ARGS+=(--no-research)
+          [ "$SKIP_GDRIVE" != "true" ] && ARGS+=(--upload-gdrive)
+          python3 scripts/hot_news_auto.py "${ARGS[@]}"
+          rm -rf /tmp/hot_news_auto/work
+
+      - name: Upload outputs as Actions artifact (7-day backup)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hot-news-video-${{ github.run_id }}
+          path: /tmp/hot_news_auto/
+          retention-days: 7
+          if-no-files-found: ignore
