@@ -114,7 +114,7 @@ def _generate_cloned_line(
             "--file_prefix",
             "clip",
         ]
-        subprocess.run(cmd, env=env, check=True)
+        subprocess.run(cmd, env=env, stdin=subprocess.DEVNULL, check=True)
         wavs = sorted(tmp_dir.glob("clip*.wav"), key=lambda p: p.stat().st_mtime, reverse=True)
         if not wavs:
             raise RuntimeError(f"mlx_audio 未生成音频文件：{text}")
@@ -129,6 +129,7 @@ def _generate_cloned_line(
         subprocess.run(
             [
                 ffmpeg_bin,
+                "-nostdin",
                 "-y",
                 "-v",
                 "error",
@@ -144,6 +145,7 @@ def _generate_cloned_line(
                 "pcm_s16le",
                 str(cache_wav),
             ],
+            stdin=subprocess.DEVNULL,
             check=True,
         )
     return cache_wav
@@ -163,6 +165,7 @@ def _fit_clip_to_slot(
         subprocess.run(
             [
                 ffmpeg_bin,
+                "-nostdin",
                 "-y",
                 "-v",
                 "error",
@@ -178,6 +181,7 @@ def _fit_clip_to_slot(
                 "pcm_s16le",
                 str(dst_wav),
             ],
+            stdin=subprocess.DEVNULL,
             check=True,
         )
         return _probe_duration(dst_wav, ffprobe_bin)
@@ -348,6 +352,7 @@ def main() -> None:
             subprocess.run(
                 [
                     ffmpeg_bin,
+                    "-nostdin",
                     "-y",
                     "-v",
                     "error",
@@ -369,12 +374,14 @@ def main() -> None:
                     "2",
                     str(master_m4a),
                 ],
+                stdin=subprocess.DEVNULL,
                 check=True,
             )
         else:
             subprocess.run(
                 [
                     ffmpeg_bin,
+                    "-nostdin",
                     "-y",
                     "-v",
                     "error",
@@ -392,6 +399,7 @@ def main() -> None:
                     "2",
                     str(master_m4a),
                 ],
+                stdin=subprocess.DEVNULL,
                 check=True,
             )
 
@@ -399,6 +407,7 @@ def main() -> None:
         subprocess.run(
             [
                 ffmpeg_bin,
+                "-nostdin",
                 "-y",
                 "-v",
                 "error",
@@ -419,6 +428,7 @@ def main() -> None:
                 "-shortest",
                 str(out_path),
             ],
+            stdin=subprocess.DEVNULL,
             check=True,
         )
 
