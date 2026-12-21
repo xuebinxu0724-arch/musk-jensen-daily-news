@@ -629,6 +629,7 @@ def build_hot_news_video(
         subprocess.run(
             [
                 "ffmpeg",
+                "-nostdin",
                 "-y",
                 "-v",
                 "error",
@@ -646,6 +647,7 @@ def build_hot_news_video(
                 "2",
                 str(bgm_m4a),
             ],
+            stdin=subprocess.DEVNULL,
             check=True,
         )
 
@@ -664,6 +666,7 @@ def build_hot_news_video(
         subprocess.run(
             [
                 "ffmpeg",
+                "-nostdin",
                 "-y",
                 "-v",
                 "error",
@@ -685,6 +688,7 @@ def build_hot_news_video(
                 "2",
                 str(master_m4a),
             ],
+            stdin=subprocess.DEVNULL,
             check=True,
         )
 
@@ -754,6 +758,7 @@ def build_hot_news_video(
         subprocess.run(
             [
                 "ffmpeg",
+                "-nostdin",
                 "-y",
                 "-v",
                 "error",
@@ -763,14 +768,30 @@ def build_hot_news_video(
                 str(frames_dir / "f_%05d.jpg"),
                 "-i",
                 str(master_m4a),
+                "-vf",
+                "scale=in_range=full:out_range=tv,format=yuv420p",
                 "-c:v",
                 "libx264",
+                "-profile:v",
+                "high",
+                "-level:v",
+                "4.0",
                 "-preset",
                 "medium",
                 "-crf",
                 "19",
                 "-pix_fmt",
                 "yuv420p",
+                "-color_range",
+                "tv",
+                "-colorspace",
+                "bt709",
+                "-color_primaries",
+                "bt709",
+                "-color_trc",
+                "bt709",
+                "-map_metadata",
+                "-1",
                 "-c:a",
                 "copy",
                 "-movflags",
@@ -778,6 +799,7 @@ def build_hot_news_video(
                 "-shortest",
                 str(out_mp4),
             ],
+            stdin=subprocess.DEVNULL,
             check=True,
         )
 

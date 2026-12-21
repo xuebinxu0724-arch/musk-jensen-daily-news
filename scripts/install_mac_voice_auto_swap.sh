@@ -39,7 +39,7 @@ chmod +x "$LOCAL_BIN/swap-hot-news"
 launchctl bootout "gui/$(id -u)/com.xu.hot-news-voice-swap" 2>/dev/null || true
 
 echo "3/4 Running first voice-swap sync now (live progress + auto preview)..."
-"$LOCAL_BIN/swap-hot-news"
+"$LOCAL_BIN/swap-hot-news" </dev/null
 
 echo "4/4 Enabling background macOS LaunchAgent (runs at login + every 30 min)..."
 cat > "$PLIST_PATH" <<EOF
