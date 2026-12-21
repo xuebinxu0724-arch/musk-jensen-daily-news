@@ -87,7 +87,7 @@ class TestGlobalDailyTop10Pipeline(unittest.TestCase):
         self.assertIn("测试页脚", txt_out)
 
         md_out = pipeline.render_markdown_archive("2026-12-11", data, data)
-        self.assertIn("# 全球热点双榜每日文本归档（2026-12-11 · 温哥华 09:00）", md_out)
+        self.assertIn("# 全球热点双榜每日文本归档（2026-12-11 · 北京 18:00）", md_out)
         self.assertIn("## 一、全球热点新闻榜 Top 10", md_out)
         self.assertIn("## 二、全球社会热点新闻 Top 10", md_out)
         self.assertIn("TECH sample headline 1", md_out)

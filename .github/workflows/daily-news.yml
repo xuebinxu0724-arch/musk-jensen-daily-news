@@ -2,8 +2,9 @@ name: Daily Musk & Jensen News
 
 on:
   schedule:
-    # 每天北京时间 21:38（UTC 13:38，备用触发；若当日简报已由 Apps Script 准点生成则自动跳过）
-    - cron: '38 13 * * *'
+    # 每天北京时间 16:00 左右（主触发 UTC 07:57 = 北京 15:57 + 兜底 UTC 08:27 = 北京 16:27，避开整点拥堵；内置当日防重守卫）
+    - cron: '57 7 * * *'
+    - cron: '27 8 * * *'
   workflow_dispatch:
     inputs:
       date:

@@ -33,6 +33,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+TZ_BEIJING = ZoneInfo("Asia/Shanghai")
 TZ_VANCOUVER = ZoneInfo("America/Vancouver")
 DEFAULT_DAILY_ROOT_FOLDER_ID = "19171W8f7qQQOSXKWE8LviEkSZnousIzn"  # 全球每日热点新闻榜前十/每日文本日报
 
@@ -138,7 +139,7 @@ def fetch_rss_pool(
                         "category": category,
                         "title": clean_title,
                         "source": source,
-                        "published": pub_dt.astimezone(TZ_VANCOUVER).strftime("%m月%d日")
+                        "published": pub_dt.astimezone(TZ_BEIJING).strftime("%m月%d日")
                         if pub_dt
                         else "近期",
                         "link": link,
@@ -317,7 +318,7 @@ def format_candidates_for_prompt(pool: dict[str, list[dict]]) -> str:
 
 def build_global_prompt(report_date: str, pool: dict[str, list[dict]]) -> str:
     cand_text = format_candidates_for_prompt(pool)
-    return f"""你是一位资深全球财经与科技新闻主编。今天是 {report_date}（温哥华时间）。
+    return f"""你是一位资深全球财经与科技新闻主编。今天是 {report_date}（北京时间）。
 请严格基于下方提供的最新一手新闻候选池（不要编造候选池以外的事件或虚假 URL），遴选并撰写今天的《全球热点新闻榜 Top 10（定制权重版）》。
 
 严格配额要求（必须精确满足）：
@@ -404,7 +405,7 @@ def is_china_item(item: dict) -> bool:
 
 def build_social_prompt(report_date: str, pool: dict[str, list[dict]]) -> str:
     cand_text = format_candidates_for_prompt(pool)
-    return f"""你是一位资深全球社会民生新闻主编。今天是 {report_date}（温哥华时间）。
+    return f"""你是一位资深全球社会民生新闻主编。今天是 {report_date}（北京时间）。
 请严格基于下方提供的最新一手新闻候选池（不要编造候选池以外的事件或虚假 URL），遴选并撰写今天的《全球社会热点新闻 Top 10》。
 
 分类标签要求（总计恰好 10 条，尽量均衡覆盖四类）：
@@ -520,7 +521,7 @@ def build_deterministic_fallback(
         {"label": "自动归档模式", "value": "RSS 实时源", "sub": report_date, "tone": "neutral"},
         {"label": "覆盖条目", "value": f"{len(items)} 条精选", "sub": "过去 24-48 小时", "tone": "success"},
         {"label": "数据状态", "value": "一手链接核验", "sub": "支持一键导出", "tone": "warning"},
-        {"label": "时区基准", "value": "温哥华 09:00", "sub": "America/Vancouver", "tone": "neutral"},
+        {"label": "时区基准", "value": "北京 18:00", "sub": "Asia/Shanghai", "tone": "neutral"},
     ]
     return {"pulses": pulses, "items": items}
 
@@ -716,7 +717,7 @@ def render_text_report(
     lines = [
         sep_double,
         f"【{heading}】",
-        f"日期：{report_date}（{weekday_zh}）｜ 温哥华时间 09:00 自动生成",
+        f"日期：{report_date}（{weekday_zh}）｜ 北京时间 18:00 自动生成",
         f"说明：{subtitle}",
         f"分布：{' ｜ '.join(dist_parts)}",
         sep_double,
@@ -761,7 +762,7 @@ def render_markdown_archive(report_date: str, global_data: dict, social_data: di
         "livelihood": "民生基建",
     }
     lines = [
-        f"# 全球热点双榜每日文本归档（{report_date} · 温哥华 09:00）",
+        f"# 全球热点双榜每日文本归档（{report_date} · 北京 18:00）",
         "",
         "## 一、全球热点新闻榜 Top 10（科技/AI 4 · 财经 3 · 地缘政治 3）",
         "",
@@ -897,7 +898,7 @@ def gdrive_upload_file(access_token: str, local_path: Path, parent_id: str) -> d
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Generate and upload dual Top 10 text daily reports.")
-    parser.add_argument("--date", default="", help="Report date YYYY-MM-DD (default: today in America/Vancouver)")
+    parser.add_argument("--date", default="", help="Report date YYYY-MM-DD (default: today in Asia/Shanghai)")
     parser.add_argument("--out-dir", default="/tmp/global_daily_top10", help="Output directory for text daily reports")
     parser.add_argument("--md-out", default="", help="Optional Markdown summary archive output path")
     parser.add_argument("--upload-gdrive", action="store_true", help="Upload text reports to Google Drive")
@@ -909,8 +910,8 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    now_van = datetime.now(TZ_VANCOUVER)
-    report_date = args.date.strip() or now_van.strftime("%Y-%m-%d")
+    now_bj = datetime.now(TZ_BEIJING)
+    report_date = args.date.strip() or now_bj.strftime("%Y-%m-%d")
     dt_obj = datetime.strptime(report_date, "%Y-%m-%d")
     weekday_zh = WEEKDAYS_ZH[dt_obj.weekday()]
 
@@ -996,7 +997,7 @@ def main() -> None:
         heading="全球热点新闻榜 Top 10 · 定制权重版",
         subtitle="均衡偏科技配置：科技/AI（40%）· 财经市场（30%）· 地缘政治（30%）",
         impact_heading="影响点评",
-        footer_left=f"数据截至 {report_date}（温哥华时间 09:00） · 科技/AI 40% · 财经 30% · 地缘政治 30%",
+        footer_left=f"数据截至 {report_date}（北京时间 18:00） · 科技/AI 40% · 财经 30% · 地缘政治 30%",
         category_meta={
             "tech": {"label": "科技/AI", "short": "科技/AI", "showPct": True},
             "finance": {"label": "财经市场", "short": "财经市场", "showPct": True},
@@ -1010,7 +1011,7 @@ def main() -> None:
         heading="全球社会热点新闻 Top 10",
         subtitle="全球视野（中国新闻严格≤2条）：聚焦人文文化、健康青少年、气候环境与民生基建",
         impact_heading="社会解读",
-        footer_left=f"数据截至 {report_date}（温哥华时间 09:00） · 全球社会热点 Top 10 文本日报（中国新闻≤2条）",
+        footer_left=f"数据截至 {report_date}（北京时间 18:00） · 全球社会热点 Top 10 文本日报（中国新闻≤2条）",
         category_meta={
             "culture": {"label": "人文文化", "short": "人文文化", "showPct": False},
             "health": {"label": "健康青少年", "short": "健康青少年", "showPct": False},

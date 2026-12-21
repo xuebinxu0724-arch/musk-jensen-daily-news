@@ -1,16 +1,16 @@
-name: Daily Global & Social Top 10 Text Reports (Vancouver 09:00)
+name: Daily Global & Social Top 10 Text Reports (Beijing 18:00)
 
 on:
   schedule:
-    # 兼容温哥华夏令时 (PDT UTC-7 -> 16:00 UTC) 与冬令时 (PST UTC-8 -> 17:00 UTC)，避开整点拥堵并附带兜底触发
-    # 内置温哥华当地时间守卫 + 当日防重复守卫：每天仅在温哥华 09:00 左右精准执行一次
-    - cron: '57 15 * * *'
-    - cron: '57 16 * * *'
-    - cron: '27 17 * * *'
+    # 每天北京时间 18:00 左右（主触发 UTC 09:57 = 北京 17:57 + 兜底 UTC 10:27/10:57 = 北京 18:27/18:57，避开整点拥堵）
+    # 已内置当日防重复守卫 + 中文质量防线：当日成功生成后兜底触发自动跳过，绝不重复
+    - cron: '57 9 * * *'
+    - cron: '27 10 * * *'
+    - cron: '57 10 * * *'
   workflow_dispatch:
     inputs:
       report_date:
-        description: '覆盖日期（YYYY-MM-DD，默认温哥华时间今天）'
+        description: '覆盖日期（YYYY-MM-DD，默认北京时间今天）'
         required: false
         default: ''
       skip_gdrive:
@@ -43,7 +43,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Resolve Vancouver report date and DST / dedup guard
+      - name: Resolve Beijing report date and dedup guard
         id: meta
         env:
           INPUT_DATE: ${{ inputs.report_date }}
@@ -52,11 +52,12 @@ jobs:
         run: |
           if [ -n "$INPUT_DATE" ]; then
             REPORT_DATE="$INPUT_DATE"
+          elif [ "$EVENT_NAME" = "schedule" ]; then
+            REPORT_DATE="$(TZ=Asia/Shanghai date -d '6 hours ago' +%Y-%m-%d)"
           else
-            REPORT_DATE="$(TZ=America/Vancouver date +%Y-%m-%d)"
+            REPORT_DATE="$(TZ=Asia/Shanghai date +%Y-%m-%d)"
           fi
-          VAN_HOUR="$(TZ=America/Vancouver date +%H)"
-          VAN_MIN="$(TZ=America/Vancouver date +%M)"
+          BJ_TIME="$(TZ=Asia/Shanghai date +%H:%M)"
           MD_FILE="reports/global-daily-top10-${REPORT_DATE}.md"
           OUT_DIR="/tmp/global_daily_top10_${REPORT_DATE}"
           mkdir -p "$OUT_DIR"
@@ -66,13 +67,6 @@ jobs:
           echo "out_dir=${OUT_DIR}" >> "$GITHUB_OUTPUT"
 
           if [ "$EVENT_NAME" = "schedule" ]; then
-            # 仅在温哥华当地时间 >= 08:50 时执行（冬令时 15:57 UTC 为 07:57 PST，自动跳过）
-            TOTAL_MINS=$((10#$VAN_HOUR * 60 + 10#$VAN_MIN))
-            if [ "$TOTAL_MINS" -lt 530 ]; then
-              echo "Vancouver local time is ${VAN_HOUR}:${VAN_MIN} (< 08:50); skipping early DST slot."
-              echo "skip_all=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
             if [ -f "$MD_FILE" ]; then
               echo "Today's dual Top 10 archive (${MD_FILE}) already exists; skipping backup trigger."
               echo "skip_all=true" >> "$GITHUB_OUTPUT"
@@ -85,7 +79,7 @@ jobs:
           fi
 
           echo "skip_all=false" >> "$GITHUB_OUTPUT"
-          echo "Proceeding to generate dual Top 10 text reports for ${REPORT_DATE} (Vancouver local: ${VAN_HOUR}:${VAN_MIN})."
+          echo "Proceeding to generate dual Top 10 text reports for ${REPORT_DATE} (Beijing local: ${BJ_TIME})."
 
       - name: Generate dual text daily reports and upload to Google Drive
         if: ${{ steps.meta.outputs.skip_all != 'true' }}

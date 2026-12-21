@@ -2,10 +2,10 @@ name: Daily Silicon Valley AI Video & YouTube Shorts
 
 on:
   schedule:
-    # 避开 GitHub 整点/半点拥堵队列：主触发 北京时间 22:13 (UTC 14:13) + 兜底 北京时间 22:43 (UTC 14:43)
-    # 已内置防重复守卫 + 跨午夜日期修正：当日早报生成后，兜底触发（即使延迟到次日凌晨）也会自动跳过，绝不重复或提前发布次日早报
-    - cron: '13 14 * * *'
-    - cron: '43 14 * * *'
+    # 每天北京时间 17:00 左右（主触发 UTC 08:57 = 北京 16:57 + 兜底 UTC 09:27 = 北京 17:27，避开整点拥堵）
+    # 已内置防重复守卫：当日早报生成后，兜底触发会自动跳过，绝不重复发布
+    - cron: '57 8 * * *'
+    - cron: '27 9 * * *'
   workflow_dispatch:
     inputs:
       report_date:
