@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""MacBook Pro M5 automatic zero-cost voice-swapper for 《社会热点新闻》 videos.
+"""MacBook Pro M5 automatic zero-cost voice-swapper for 《社会热点新闻》 and 《硅谷AI前沿每日情报》 videos.
 
 Workflow:
-  1. Pulls new hot-news folders from Google Drive (`gdrive:全球每日热点新闻榜前十/社会热点新闻`)
-     into `~/社会热点新闻` using rclone (with Veee SOCKS5 proxy auto-detected).
+  1. Pulls folders from Google Drive into local Mac directories using rclone
+     (with Veee SOCKS5 proxy auto-detected):
+       - `gdrive:全球每日热点新闻榜前十/社会热点新闻` -> `~/社会热点新闻`
+       - `gdrive:硅谷AI前沿每日情报` -> `~/硅谷AI前沿每日情报`
   2. Finds any folder containing `_voice_swap/manifest.json` where
-     `needs_local_voice_swap` is true and `_voice_swap/swapped.done.json` does not exist yet.
+     `needs_local_voice_swap` is true and `_voice_swap/swapped.done.json` does not exist yet
+     (or whose `timeline.json` hash changed after a cloud regeneration).
   3. Backs up the original Edge-TTS MP4 into `_voice_swap/original_edge.mp4`, runs local
      Apple Silicon MLX voice cloning (`swap_voice_mlx.py` + `~/voice-clone/ref.wav`),
      validates the output with `ffprobe`, and atomically replaces the main MP4 in-place.
@@ -30,6 +33,12 @@ from pathlib import Path
 
 DEFAULT_LOCAL_ROOT = Path("~/社会热点新闻")
 DEFAULT_REMOTE_ROOT = "gdrive:全球每日热点新闻榜前十/社会热点新闻"
+DEFAULT_SV_AI_LOCAL_ROOT = Path("~/硅谷AI前沿每日情报")
+DEFAULT_SV_AI_REMOTE_ROOT = "gdrive:硅谷AI前沿每日情报"
+DEFAULT_TARGETS: tuple[tuple[str, str, Path, str], ...] = (
+    ("hot-news", "社会热点新闻", DEFAULT_LOCAL_ROOT, DEFAULT_REMOTE_ROOT),
+    ("sv-ai", "硅谷AI前沿每日情报", DEFAULT_SV_AI_LOCAL_ROOT, DEFAULT_SV_AI_REMOTE_ROOT),
+)
 DEFAULT_REF_AUDIO = Path("~/voice-clone/ref.wav")
 DEFAULT_REF_TEXT = Path("~/voice-clone/ref.txt")
 DEFAULT_LOCK_FILE = Path("~/voice-clone/.auto_swap.lock")
@@ -135,7 +144,7 @@ def _notify_macos(title: str, subtitle: str) -> None:
     )
 
 
-def sync_from_drive(rclone_bin: str, remote_root: str, local_root: Path) -> None:
+def sync_from_drive(rclone_bin: str, remote_root: str, local_root: Path, label: str = "视频") -> None:
     local_root.mkdir(parents=True, exist_ok=True)
     cmd = [
         rclone_bin,
@@ -156,7 +165,7 @@ def sync_from_drive(rclone_bin: str, remote_root: str, local_root: Path) -> None
         "--exclude",
         "**/original_edge.mp4",
     ]
-    _log(f"同步 Google Drive 热点目录 -> {local_root}")
+    _log(f"同步 Google Drive《{label}》目录 -> {local_root}")
     subprocess.run(cmd, env=_rclone_env(), check=True)
 
 
@@ -186,8 +195,49 @@ def upload_swapped_folder(
         subprocess.run(cmd, env=env, check=True)
 
 
+def _read_done_marker(done_marker: Path) -> dict:
+    if not done_marker.is_file():
+        return {}
+    try:
+        data = json.loads(done_marker.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def resolve_targets(
+    local_root: str = "",
+    remote_root: str = "",
+    only: str = "",
+) -> list[tuple[str, Path, str]]:
+    """Resolve `(label, local_root, remote_root)` targets to sync and voice-swap."""
+    local_arg = (local_root or "").strip()
+    remote_arg = (remote_root or "").strip()
+    if local_arg or remote_arg:
+        chosen_local = Path(local_arg or str(DEFAULT_LOCAL_ROOT)).expanduser().resolve()
+        chosen_remote = remote_arg or DEFAULT_REMOTE_ROOT
+        return [("自定义目录", chosen_local, chosen_remote)]
+
+    filter_key = (only or "").strip().lower()
+    if filter_key in ("", "all"):
+        return [
+            (label, path.expanduser().resolve(), remote)
+            for _key, label, path, remote in DEFAULT_TARGETS
+        ]
+
+    matched = [
+        (label, path.expanduser().resolve(), remote)
+        for key, label, path, remote in DEFAULT_TARGETS
+        if key == filter_key
+    ]
+    if not matched:
+        valid = ", ".join(k for k, *_ in DEFAULT_TARGETS)
+        raise ValueError(f"Unknown target '{only}'; expected one of: all, {valid}")
+    return matched
+
+
 def discover_pending_folders(local_root: Path, force: bool = False) -> list[tuple[Path, dict]]:
-    """Find hot-news folders that need local M5 MLX voice swapping."""
+    """Find video folders that need local M5 MLX voice swapping."""
     if not local_root.is_dir():
         return []
     pending: list[tuple[Path, dict]] = []
@@ -206,9 +256,6 @@ def discover_pending_folders(local_root: Path, force: bool = False) -> list[tupl
 
         if not force and manifest.get("needs_local_voice_swap") is False:
             continue
-        done_marker = swap_dir / "swapped.done.json"
-        if not force and done_marker.is_file():
-            continue
 
         video_name = str(manifest.get("video_filename") or "").strip()
         timeline_name = str(manifest.get("timeline_filename") or "timeline.json").strip()
@@ -216,8 +263,16 @@ def discover_pending_folders(local_root: Path, force: bool = False) -> list[tupl
             continue
         if not (child / video_name).is_file() and not (swap_dir / "original_edge.mp4").is_file():
             continue
-        if not (swap_dir / timeline_name).is_file():
+        timeline_path = swap_dir / timeline_name
+        if not timeline_path.is_file():
             continue
+
+        done_marker = swap_dir / "swapped.done.json"
+        if not force and done_marker.is_file():
+            done_info = _read_done_marker(done_marker)
+            prev_timeline_sha = str(done_info.get("timeline_sha256") or "").strip()
+            if not prev_timeline_sha or prev_timeline_sha == _sha256_file(timeline_path):
+                continue
 
         pending.append((child, manifest))
     return pending
@@ -235,6 +290,7 @@ def process_folder(
     rclone_bin: str | None,
     remote_root: str,
     upload: bool,
+    label: str = "视频",
 ) -> Path:
     swap_dir = folder / "_voice_swap"
     video_name = str(manifest["video_filename"]).strip()
@@ -242,14 +298,23 @@ def process_folder(
     bgm_name = str(manifest.get("bgm_filename") or "bgm.m4a").strip()
     bgm_path = swap_dir / bgm_name if bgm_name else None
     bgm_volume = float(manifest.get("bgm_volume", 0.22))
+    timeline_sha = _sha256_file(timeline_path)
+
+    done_marker = swap_dir / "swapped.done.json"
+    prev_done = _read_done_marker(done_marker)
+    prev_timeline_sha = str(prev_done.get("timeline_sha256") or "").strip()
+    cloud_regenerated = bool(prev_timeline_sha and prev_timeline_sha != timeline_sha)
 
     main_video = folder / video_name
     backup_video = swap_dir / "original_edge.mp4"
-    if not backup_video.is_file():
-        _log(f"备份原始 Edge 配音视频 -> {backup_video.name}")
+    if (not backup_video.is_file() or cloud_regenerated) and main_video.is_file():
+        if cloud_regenerated:
+            _log(f"检测到云端重新生成了视频与时间轴，刷新原始备份 -> {backup_video.name}")
+        else:
+            _log(f"备份原始 Edge 配音视频 -> {backup_video.name}")
         shutil.copy2(main_video, backup_video)
 
-    with tempfile.TemporaryDirectory(prefix="hot_news_swap_", dir=str(swap_dir)) as tmp:
+    with tempfile.TemporaryDirectory(prefix="voice_swap_", dir=str(swap_dir)) as tmp:
         tmp_out = Path(tmp) / video_name
         cmd = [
             sys.executable,
@@ -272,7 +337,7 @@ def process_folder(
         if bgm_path and bgm_path.is_file():
             cmd.extend(["--bgm", str(bgm_path)])
 
-        _log(f"开始为《{folder.name}》合成你的克隆声音...")
+        _log(f"开始为《{label} / {folder.name}》合成你的克隆声音...")
         subprocess.run(cmd, env=_mlx_env(), check=True)
 
         has_v, has_a, dur = _probe_video_streams(tmp_out, ffprobe_bin)
@@ -284,7 +349,6 @@ def process_folder(
         shutil.move(str(tmp_out), str(staged))
         os.replace(staged, main_video)
 
-    done_marker = swap_dir / "swapped.done.json"
     done_payload = {
         "schema_version": 1,
         "video_filename": video_name,
@@ -292,6 +356,7 @@ def process_folder(
         "model": model,
         "ref_audio": str(ref_audio),
         "ref_audio_sha256": _sha256_file(ref_audio),
+        "timeline_sha256": timeline_sha,
         "source_provider": manifest.get("voice_provider", "edge"),
         "duration_sec": round(dur, 3),
         "size_bytes": main_video.stat().st_size,
@@ -302,14 +367,30 @@ def process_folder(
         upload_swapped_folder(rclone_bin, remote_root, folder, video_name, done_marker)
 
     _log(f"✅ 完成换声并归档：{main_video} ({main_video.stat().st_size / 1048576:.2f} MB, {dur:.2f}s)")
-    _notify_macos("热点新闻已换为你的声音", folder.name)
+    _notify_macos(f"{label}已换为你的声音", folder.name)
     return main_video
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="自动拉取并把《社会热点新闻》切换为本机 M5 克隆人声")
-    parser.add_argument("--local-root", default=str(DEFAULT_LOCAL_ROOT), help="本机热点新闻目录（默认 ~/社会热点新闻）")
-    parser.add_argument("--remote-root", default=DEFAULT_REMOTE_ROOT, help="rclone 远端热点新闻目录")
+    parser = argparse.ArgumentParser(
+        description="自动拉取并把《社会热点新闻》与《硅谷AI前沿每日情报》切换为本机 M5 克隆人声"
+    )
+    parser.add_argument(
+        "--local-root",
+        default="",
+        help="覆盖本机目录（留空则同时处理 ~/社会热点新闻 与 ~/硅谷AI前沿每日情报）",
+    )
+    parser.add_argument(
+        "--remote-root",
+        default="",
+        help="覆盖 rclone 远端目录（留空则同时同步热点新闻与硅谷AI前沿每日情报）",
+    )
+    parser.add_argument(
+        "--only",
+        choices=["all", "hot-news", "sv-ai"],
+        default="all",
+        help="仅处理指定栏目：all（默认，两个都处理）/ hot-news（社会热点新闻）/ sv-ai（硅谷AI前沿每日情报）",
+    )
     parser.add_argument("--ref-audio", default=str(DEFAULT_REF_AUDIO), help="本机参考干声 WAV")
     parser.add_argument("--ref-text", default=str(DEFAULT_REF_TEXT), help="本机参考干声文本")
     parser.add_argument("--swap-script", default="", help="swap_voice_mlx.py 路径（默认自动查找同目录或 ~/voice-clone/bin/）")
@@ -326,10 +407,9 @@ def main() -> None:
     try:
         fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        _log("已有另一个热点换声任务正在运行，本次跳过。")
+        _log("已有另一个自动换声任务正在运行，本次跳过。")
         return
 
-    local_root = Path(args.local_root).expanduser().resolve()
     ref_audio = Path(args.ref_audio).expanduser().resolve()
     ref_text = Path(args.ref_text).expanduser().resolve()
 
@@ -351,36 +431,46 @@ def main() -> None:
     need_rclone = (not args.no_sync) or (not args.no_upload)
     rclone_bin = _find_bin("rclone", required=need_rclone)
 
-    if not args.no_sync and rclone_bin:
-        try:
-            sync_from_drive(rclone_bin, args.remote_root, local_root)
-        except subprocess.CalledProcessError as exc:
-            _log(f"⚠️ Google Drive 拉取失败（exit={exc.returncode}），继续扫描本机已有目录。")
-
-    pending = discover_pending_folders(local_root, force=args.force)
-    if not pending:
-        _log("没有需要换声的新热点视频。")
-        return
-
-    _log(f"发现 {len(pending)} 条待换声热点视频。")
+    targets = resolve_targets(args.local_root, args.remote_root, only=args.only)
     outputs: list[Path] = []
-    for folder, manifest in pending:
-        try:
-            out_mp4 = process_folder(
-                folder,
-                manifest,
-                swap_script=swap_script,
-                ref_audio=ref_audio,
-                ref_text=ref_text,
-                model=args.model,
-                ffprobe_bin=ffprobe_bin,
-                rclone_bin=rclone_bin,
-                remote_root=args.remote_root,
-                upload=not args.no_upload,
-            )
-            outputs.append(out_mp4)
-        except Exception as exc:
-            _log(f"❌ 处理《{folder.name}》失败：{exc}")
+    total_pending = 0
+
+    for label, local_root, remote_root in targets:
+        if not args.no_sync and rclone_bin:
+            try:
+                sync_from_drive(rclone_bin, remote_root, local_root, label=label)
+            except subprocess.CalledProcessError as exc:
+                _log(f"⚠️ Google Drive《{label}》拉取失败（exit={exc.returncode}），继续扫描本机已有目录。")
+
+        pending = discover_pending_folders(local_root, force=args.force)
+        if not pending:
+            _log(f"《{label}》没有需要换声的新视频。")
+            continue
+
+        total_pending += len(pending)
+        _log(f"《{label}》发现 {len(pending)} 条待换声视频。")
+        for folder, manifest in pending:
+            try:
+                out_mp4 = process_folder(
+                    folder,
+                    manifest,
+                    swap_script=swap_script,
+                    ref_audio=ref_audio,
+                    ref_text=ref_text,
+                    model=args.model,
+                    ffprobe_bin=ffprobe_bin,
+                    rclone_bin=rclone_bin,
+                    remote_root=remote_root,
+                    upload=not args.no_upload,
+                    label=label,
+                )
+                outputs.append(out_mp4)
+            except Exception as exc:
+                _log(f"❌ 处理《{label} / {folder.name}》失败：{exc}")
+
+    if total_pending == 0:
+        _log("本次扫描全部栏目均无待换声视频。")
+        return
 
     if args.open_after and outputs and sys.platform == "darwin":
         subprocess.run(["open", str(outputs[0])], check=False)

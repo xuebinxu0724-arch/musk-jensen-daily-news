@@ -28,7 +28,7 @@ curl -fsSL "$RAW_BASE/swap_voice_mlx.py" -o "$BIN_DIR/swap_voice_mlx.py"
 curl -fsSL "$RAW_BASE/auto_swap_hot_news_mac.py" -o "$BIN_DIR/auto_swap_hot_news_mac.py"
 chmod +x "$BIN_DIR/swap_voice_mlx.py" "$BIN_DIR/auto_swap_hot_news_mac.py"
 
-echo "2/4 Installing shortcut command: swap-hot-news..."
+echo "2/4 Installing shortcut commands: swap-hot-news & swap-sv-ai..."
 cat > "$LOCAL_BIN/swap-hot-news" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -36,9 +36,16 @@ exec /usr/bin/caffeinate -i /usr/bin/python3 "$HOME/voice-clone/bin/auto_swap_ho
 EOF
 chmod +x "$LOCAL_BIN/swap-hot-news"
 
+cat > "$LOCAL_BIN/swap-sv-ai" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+exec /usr/bin/caffeinate -i /usr/bin/python3 "$HOME/voice-clone/bin/auto_swap_hot_news_mac.py" --only sv-ai --open "$@"
+EOF
+chmod +x "$LOCAL_BIN/swap-sv-ai"
+
 launchctl bootout "gui/$(id -u)/com.xu.hot-news-voice-swap" 2>/dev/null || true
 
-echo "3/4 Running first voice-swap sync now (live progress + auto preview)..."
+echo "3/4 Running first voice-swap sync now (hot-news + Silicon Valley AI, live progress + auto preview)..."
 "$LOCAL_BIN/swap-hot-news"
 
 echo "4/4 Enabling background macOS LaunchAgent (runs at login + every 30 min)..."
@@ -78,6 +85,6 @@ EOF
 launchctl bootstrap "gui/$(id -u)" "$PLIST_PATH"
 
 echo ""
-echo "ALL SET! LaunchAgent com.xu.hot-news-voice-swap is active."
-echo "Manual trigger anytime: swap-hot-news"
+echo "ALL SET! LaunchAgent com.xu.hot-news-voice-swap is active (covers 社会热点新闻 + 硅谷AI前沿每日情报)."
+echo "Manual trigger anytime: swap-hot-news (both) or swap-sv-ai (Silicon Valley AI only)"
 echo "Log file: $LOG_PATH"

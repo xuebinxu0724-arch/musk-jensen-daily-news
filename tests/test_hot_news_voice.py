@@ -153,7 +153,87 @@ class TestAutoSwapMac(unittest.TestCase):
             done = json.loads((folder / "_voice_swap" / "swapped.done.json").read_text(encoding="utf-8"))
             self.assertEqual(done["duration_sec"], 88.5)
             self.assertEqual(done["video_filename"], "news.mp4")
+            self.assertTrue(done["timeline_sha256"])
             mock_upload.assert_called_once()
+
+    def test_resolve_targets_includes_hot_news_and_sv_ai(self) -> None:
+        both = auto_swap.resolve_targets()
+        self.assertEqual([label for label, _, _ in both], ["社会热点新闻", "硅谷AI前沿每日情报"])
+        self.assertEqual([remote for _, _, remote in both], [
+            "gdrive:全球每日热点新闻榜前十/社会热点新闻",
+            "gdrive:硅谷AI前沿每日情报",
+        ])
+
+        sv_only = auto_swap.resolve_targets(only="sv-ai")
+        self.assertEqual(len(sv_only), 1)
+        self.assertEqual(sv_only[0][0], "硅谷AI前沿每日情报")
+        self.assertEqual(sv_only[0][2], "gdrive:硅谷AI前沿每日情报")
+
+        custom = auto_swap.resolve_targets(local_root="/tmp/custom_dir", remote_root="gdrive:custom")
+        self.assertEqual(len(custom), 1)
+        self.assertEqual(custom[0][2], "gdrive:custom")
+
+    def test_cloud_regeneration_triggers_reswap_and_refreshes_backup(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = self._make_folder(root, "2026-12-29")
+            swap_dir = folder / "_voice_swap"
+            timeline_path = swap_dir / "timeline.json"
+            old_sha = auto_swap._sha256_file(timeline_path)
+            (swap_dir / "original_edge.mp4").write_bytes(b"stale-v1-mp4")
+            (swap_dir / "swapped.done.json").write_text(
+                json.dumps({"timeline_sha256": old_sha}), encoding="utf-8"
+            )
+
+            # Unchanged timeline should be skipped
+            self.assertEqual(auto_swap.discover_pending_folders(root, force=False), [])
+
+            # Cloud regenerates timeline + MP4 for the same date
+            (folder / "news.mp4").write_bytes(b"fresh-v2-mp4")
+            timeline_path.write_text(
+                json.dumps({"total_duration": 76.5, "lines": [{"index": 0, "start": 0.35, "text": "新版"}]}),
+                encoding="utf-8",
+            )
+            pending = auto_swap.discover_pending_folders(root, force=False)
+            self.assertEqual([p.name for p, _ in pending], ["2026-12-29"])
+
+            ref_audio = root / "ref.wav"
+            ref_text = root / "ref.txt"
+            swap_script = root / "swap_voice_mlx.py"
+            ref_audio.write_bytes(b"RIFFref")
+            ref_text.write_text("参考文本", encoding="utf-8")
+            swap_script.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            manifest = json.loads((swap_dir / "manifest.json").read_text(encoding="utf-8"))
+
+            def fake_run(cmd, env=None, check=True):
+                out_idx = cmd.index("--out") + 1
+                Path(cmd[out_idx]).write_bytes(b"swapped-v2-mp4")
+                return mock.Mock(returncode=0)
+
+            with (
+                mock.patch.object(auto_swap.subprocess, "run", side_effect=fake_run),
+                mock.patch.object(auto_swap, "_probe_video_streams", return_value=(True, True, 76.5)),
+                mock.patch.object(auto_swap, "upload_swapped_folder"),
+                mock.patch.object(auto_swap, "_notify_macos"),
+            ):
+                out_mp4 = auto_swap.process_folder(
+                    folder,
+                    manifest,
+                    swap_script=swap_script,
+                    ref_audio=ref_audio,
+                    ref_text=ref_text,
+                    model=auto_swap.DEFAULT_MODEL,
+                    ffprobe_bin="/usr/bin/ffprobe",
+                    rclone_bin=None,
+                    remote_root="gdrive:硅谷AI前沿每日情报",
+                    upload=False,
+                    label="硅谷AI前沿每日情报",
+                )
+
+            self.assertEqual(out_mp4.read_bytes(), b"swapped-v2-mp4")
+            self.assertEqual((swap_dir / "original_edge.mp4").read_bytes(), b"fresh-v2-mp4")
+            done = json.loads((swap_dir / "swapped.done.json").read_text(encoding="utf-8"))
+            self.assertEqual(done["timeline_sha256"], auto_swap._sha256_file(timeline_path))
 
 
 if __name__ == "__main__":
