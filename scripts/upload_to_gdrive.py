@@ -114,6 +114,12 @@ def guess_mime(path: Path) -> str:
         return "text/plain; charset=utf-8"
     if ext == ".json":
         return "application/json"
+    if ext == ".m4a":
+        return "audio/mp4"
+    if ext == ".mp3":
+        return "audio/mpeg"
+    if ext == ".wav":
+        return "audio/wav"
     return mimetypes.guess_type(path.name)[0] or "application/octet-stream"
 
 
@@ -177,11 +183,33 @@ def upload_file_resumable(access_token: str, local_path: Path, folder_id: str) -
         raise RuntimeError(f"Drive upload failed for {filename} (HTTP {exc.code}): {err_body}") from exc
 
 
+def upload_directory(access_token: str, local_dir: Path, parent_folder_id: str) -> list[dict]:
+    """Ensure a matching subfolder on Drive and upload all files inside local_dir."""
+    sub_id = ensure_subfolder(access_token, local_dir.name, parent_folder_id)
+    print(f"Using Google Drive subfolder '{local_dir.name}' (ID: {sub_id})")
+    uploaded: list[dict] = []
+    for child in sorted(local_dir.iterdir()):
+        if child.is_dir():
+            uploaded.extend(upload_directory(access_token, child, sub_id))
+        elif child.is_file():
+            print(
+                f"Uploading {local_dir.name}/{child.name} "
+                f"({child.stat().st_size / 1048576:.2f} MB) to Drive folder {sub_id}..."
+            )
+            res = upload_file_resumable(access_token, child, sub_id)
+            uploaded.append(res)
+            print(
+                f"  -> Uploaded: {local_dir.name}/{res.get('name')} "
+                f"(ID: {res.get('id')}) {res.get('webViewLink', '')}"
+            )
+    return uploaded
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Upload files to Google Drive folder via OAuth2.")
+    parser = argparse.ArgumentParser(description="Upload files or directories to Google Drive folder via OAuth2.")
     parser.add_argument("--folder-id", default="", help="Target Google Drive parent folder ID")
     parser.add_argument("--subfolder", default="", help="Optional subfolder name (e.g. YYYY-MM-DD) inside target folder")
-    parser.add_argument("files", nargs="+", help="Local file paths to upload")
+    parser.add_argument("files", nargs="+", help="Local file or directory paths to upload")
     args = parser.parse_args()
 
     client_id = os.environ.get("GDRIVE_CLIENT_ID", "").strip()
@@ -214,6 +242,9 @@ def main() -> None:
     results = []
     for raw_path in args.files:
         p = Path(raw_path)
+        if p.is_dir():
+            results.extend(upload_directory(access_token, p, target_folder_id))
+            continue
         if not p.is_file():
             print(f"Warning: file not found, skipping: {p}", file=sys.stderr)
             continue

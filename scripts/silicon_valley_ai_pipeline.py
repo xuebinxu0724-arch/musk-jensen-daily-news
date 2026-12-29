@@ -355,112 +355,166 @@ def build_rss_fallback_briefing(report_date: str, rss_items: list[dict]) -> str:
     )
 
 
+def _day_of_year_issue(report_date: str) -> str:
+    try:
+        dt = datetime.strptime(report_date[:10], "%Y-%m-%d")
+        return f"ISSUE {dt.timetuple().tm_yday:03d}"
+    except ValueError:
+        return "DAILY ISSUE"
+
+
+def _cn_month_day(report_date: str) -> str:
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})", report_date)
+    if not m:
+        return report_date
+    return f"{int(m.group(2))}月{int(m.group(3))}日"
+
+
 def build_rss_fallback_storyboard(report_date: str, rss_items: list[dict]) -> tuple[dict, dict]:
-    date_label = report_date.replace("-", " · ")
+    date_dot = report_date.replace("-", ".")
+    cn_md = _cn_month_day(report_date)
     picked = rss_items[:6]
-    cards_1 = []
-    cards_2 = []
-    for idx, it in enumerate(picked):
-        clean_title = _clean_rss_title(it["title"], it["source"])
-        snippet = clean_title if len(clean_title) <= 64 else clean_title[:61].rstrip() + "..."
-        card = {"tag": it["source"].upper()[:28], "body": snippet}
-        if idx < 3:
-            cards_1.append(card)
-        else:
-            cards_2.append(card)
 
-    if not cards_1:
-        cards_1 = [{"tag": "SILICON VALLEY AI", "body": f"{report_date} 硅谷前沿 AI 动态汇总"}]
-    if not cards_2:
-        cards_2 = cards_1[:2]
+    def _snip(idx: int, default: str) -> tuple[str, str]:
+        if idx < len(picked):
+            return _clean_rss_title(picked[idx]["title"], picked[idx]["source"])[:54], picked[idx]["source"]
+        return default, "硅谷公开科技媒体"
 
-    first_src = html.escape(picked[0]["source"]) if picked else "公开科技媒体"
-    total_cnt = len(rss_items)
+    t0, s0 = _snip(0, "头部大模型实验室发布最新能力与安全进展")
+    t1, s1 = _snip(1, "硅谷前沿智能体与开发者生态加速演进")
+    t2, s2 = _snip(2, "算力基础设施与全球监管合规迎来新变化")
+    total_cnt = max(len(rss_items), 1)
+
     storyboard = {
-        "brand": "硅谷 AI 前沿快报",
-        "date_label": date_label,
+        "style": "swiss_tech_a",
+        "brand": "硅谷 AI 前沿",
+        "brand_en": "SILICON VALLEY AI REVIEW",
+        "date_dot": date_dot,
+        "date_label": report_date.replace("-", " · "),
+        "issue_label": _day_of_year_issue(report_date),
+        "cover": {
+            "kicker": "SILICON VALLEY AI REVIEW · 深度情报",
+            "headline": f"{cn_md}硅谷AI前沿：大模型与算力新变局",
+            "tag1": "前沿模型进展",
+            "tag2": "算力与合规动态",
+            "photos": ["googleplex", "frontier_sc", "altman", "amodei"],
+        },
         "scenes": [
             {
-                "layout": "stat_hero",
-                "kicker": "SILICON VALLEY DAILY",
-                "title_html": f"硅谷 AI <span style=\"color:#38bdf8\">今日情报速览</span>",
-                "color": [56, 189, 248],
-                "source": f"硅谷 AI 前沿情报 | {report_date}",
-                "flash": False,
-                "pre_pause": 0.15,
-                "data": {
-                    "stat_label": "过去 48 小时重点监控线索",
-                    "stat_value": f"{max(total_cnt, 1)} 条",
-                    "stat_sub": "覆盖 OpenAI · DeepMind · Anthropic · Meta · NVIDIA",
-                    "bullets": [
-                        f"✓ 首发信源包含 {first_src} 等硅谷一线媒体",
-                        "✓ 完整双语原始信源已同步至每日早报文档",
-                    ],
-                },
+                "layout": "dual_cover",
+                "section": "封面速览 · FRONTIER BRIEF",
+                "location": f"SAN FRANCISCO · {date_dot}",
+                "headline": "硅谷 AI 一线动态：模型、算力与监管",
+                "highlight_phrase": "模型、算力与监管",
+                "stat_num": f"{total_cnt}条",
+                "stat_label": "过去 48 小时硅谷重点监控线索",
+                "stat_desc": "覆盖 OpenAI · Google DeepMind · Anthropic · xAI · NVIDIA",
+                "source": f"综合 {s0} 等公开科技媒体",
+                "accent": "#D9381E",
+                "photo_key": "sf_bridge",
+                "inset_key": "openai_hq",
+                "photo_query": "",
+                "caption_main": "SAN FRANCISCO BAY",
+                "caption_alt": "OPENAI HQ · MISSION BAY",
                 "lines": [
-                    {"spoken": f"欢迎收看{report_date}硅谷AI前沿每日速报。", "html": f"欢迎收看 <span class=\"kw-cyan\">{report_date}</span> 硅谷 AI 前沿速报。"},
-                    {"spoken": "过去二十四小时，硅谷大模型阵营又有密集新动态。", "html": "过去 24 小时，硅谷大模型阵营迎来<span class=\"kw-gold\">密集新动态</span>。"},
-                    {"spoken": "我们从一线公开信源筛选出最值得关注的核心焦点。", "html": "我们从一线信源筛选出最值得关注的核心焦点。"},
+                    {"spoken": f"{cn_md}，硅谷人工智能圈再次迎来密集新变化。", "html": f"{cn_md}，<b>硅谷 AI 圈</b>再次迎来密集新变化"},
+                    {"spoken": "我们从过去二十四小时的一线公开信源，提炼出最值得关注的三条主线。", "html": "从一线信源提炼出最值得关注的<b>三条核心主线</b>"},
                 ],
             },
             {
-                "layout": "headline_cards",
-                "kicker": "FRONTIER MODELS · 大模型一线",
-                "title_html": "头部实验室<span style=\"color:#fde047\">最新动向</span>",
-                "color": [250, 204, 21],
-                "source": f"来源：Google News RSS 公开信源 ({report_date})",
-                "flash": False,
-                "pre_pause": 0.2,
-                "data": {"cards": cards_1},
+                "layout": "hero_inset",
+                "section": "模型前沿 · FRONTIER MODELS",
+                "location": "MOUNTAIN VIEW · SAN FRANCISCO",
+                "headline": "头部实验室密集推进，安全与能力并行",
+                "highlight_phrase": "安全与能力并行",
+                "stat_num": "MODEL",
+                "stat_label": "OpenAI / DeepMind / Anthropic 一线动态",
+                "stat_desc": t0,
+                "source": f"信源：{s0}",
+                "accent": "#1450B0",
+                "photo_key": "googleplex",
+                "inset_key": "hassabis",
+                "photo_query": "Googleplex Mountain View",
+                "caption_main": "GOOGLEPLEX · MOUNTAIN VIEW",
+                "caption_alt": "DEMIS HASSABIS · DEEPMIND",
                 "lines": [
-                    {"spoken": "先看OpenAI、Anthropic和DeepMind阵营最新消息。", "html": "先看 <span class=\"kw-cyan\">OpenAI / Anthropic / DeepMind</span> 阵营动态。"},
-                    {"spoken": "屏幕上方展示了今天外媒报道最集中的三条一线头条。", "html": "屏幕上方展示了今天外媒最集中的三条一线头条。"},
-                    {"spoken": "前沿能力竞赛与安全合规博弈，正在同步加速推进。", "html": "前沿能力竞赛与<span class=\"kw-gold\">安全合规博弈</span>正同步加速。"},
+                    {"spoken": "先看头部基础模型实验室的最新动作。", "html": "先看头部<b>基础模型实验室</b>的最新动作"},
+                    {"spoken": "前沿能力竞赛与模型安全护栏，正在成为各大厂同步发力的核心战场。", "html": "能力竞赛与<b>模型安全护栏</b>正同步成为核心战场"},
                 ],
             },
             {
-                "layout": "headline_cards",
-                "kicker": "ECOSYSTEM · 算力与产业生态",
-                "title_html": "算力基建与<span style=\"color:#34f5c5\">商业落地</span>",
-                "color": [0, 240, 181],
-                "source": f"来源：硅谷科技媒体实时聚合 ({report_date})",
-                "flash": False,
-                "pre_pause": 0.2,
-                "data": {"cards": cards_2},
+                "layout": "hero_inset",
+                "section": "算力与产品 · COMPUTE & AGENTS",
+                "location": "SILICON VALLEY · INFRASTRUCTURE",
+                "headline": "智能体走向自主执行，算力生态再洗牌",
+                "highlight_phrase": "智能体走向自主执行",
+                "stat_num": "AGENT",
+                "stat_label": "开发者工具与多步推理加速落地",
+                "stat_desc": t1,
+                "source": f"信源：{s1}",
+                "accent": "#D9381E",
+                "photo_key": "frontier_sc",
+                "inset_key": "altman",
+                "photo_query": "supercomputer data center",
+                "caption_main": "AI COMPUTE INFRASTRUCTURE",
+                "caption_alt": "SAM ALTMAN · OPENAI",
                 "lines": [
-                    {"spoken": "再看微软、Meta和英伟达所在的算力与产品生态。", "html": "再看 <span class=\"kw-green\">微软、Meta 与英伟达</span> 的算力与产品生态。"},
-                    {"spoken": "企业级智能体标准、基础设施投入和真实回报成为焦点。", "html": "企业级 Agent 标准与<span class=\"kw-cyan\">真实回报</span>成为焦点。"},
-                    {"spoken": "完整原始链接已归档在今日硅谷AI早报中方便查阅。", "html": "完整原始链接已归档在今日硅谷 AI 早报中。"},
+                    {"spoken": "再看开发者生态与智能体落地进展。", "html": "再看<b>开发者生态</b>与智能体落地进展"},
+                    {"spoken": "企业级工具链和算力基础设施投入，正从概念演示加速进入真实回报检验期。", "html": "算力与工具链投入，正进入<b>真实回报检验期</b>"},
                 ],
             },
             {
-                "layout": "poll_cta",
-                "kicker": "INTERACTIVE POLL · 你怎么看？",
-                "title_html": "你最看好哪条主线？",
-                "color": [255, 46, 76],
-                "source": "关注获取每晚 22:30 硅谷 AI 硬核情报",
-                "flash": False,
-                "pre_pause": 0.2,
-                "data": {
-                    "option_a": "前沿基础模型持续突破上限",
-                    "option_b": "企业级 Agent 标准与真实落地",
-                    "cta": "评论区留下 A 或 B 👇 · 明晚继续盯紧硅谷",
-                },
+                "layout": "hero_inset",
+                "section": "商业与合规 · GLOBAL COMPLIANCE",
+                "location": "WALL STREET · SINGAPORE",
+                "headline": "资本与合规双轨收紧，重塑全球 AI 版图",
+                "highlight_phrase": "资本与合规双轨收紧",
+                "stat_num": "POLICY",
+                "stat_label": "资本回报审视与跨国监管同步升级",
+                "stat_desc": t2,
+                "source": f"信源：{s2}",
+                "accent": "#0D6B4A",
+                "photo_key": "nyse",
+                "inset_key": "amodei",
+                "photo_query": "New York Stock Exchange",
+                "caption_main": "NEW YORK STOCK EXCHANGE",
+                "caption_alt": "DARIO AMODEI · ANTHROPIC",
                 "lines": [
-                    {"spoken": "接下来你更看好模型突破上限，还是智能体真实落地？", "html": "你更看好<span class=\"kw-cyan\">模型突破上限</span>，还是 <span class=\"kw-green\">Agent 真实落地</span>？"},
-                    {"spoken": "评论区留下你的判断，明晚继续盯紧硅谷一线。", "html": "评论区留下判断，明晚继续盯紧硅谷一线。"},
+                    {"spoken": "商业与地缘监管同样在重塑行业边界。", "html": "商业与<b>地缘监管</b>同样在重塑行业边界"},
+                    {"spoken": "完整双语原文链接与深度分析，已同步归档在今日硅谷 AI 早报文档中。", "html": "完整双语信源已归档至今日<b>硅谷 AI 早报</b>"},
+                ],
+            },
+            {
+                "layout": "dual_outro",
+                "section": "分析师观察 · KEY TAKEAWAY",
+                "location": f"SILICON VALLEY REVIEW · {date_dot}",
+                "headline": "模型智力还是可控落地，谁将主导今年？",
+                "highlight_phrase": "谁将主导今年",
+                "stat_num": "A / B",
+                "stat_label": "A：基础模型继续突破上限  |  B：可控 Agent 率先跑通",
+                "stat_desc": "欢迎在评论区留下你的判断",
+                "source": "硅谷 AI 前沿每日情报 · 编辑部观察",
+                "accent": "#1450B0",
+                "photo_key": "paris",
+                "inset_key": "nvidia_hq",
+                "photo_query": "",
+                "caption_main": "GLOBAL AI ECOSYSTEM",
+                "caption_alt": "NVIDIA HQ · SANTA CLARA",
+                "lines": [
+                    {"spoken": "接下来你更看好基础模型继续突破上限，还是安全可控的智能体率先跑通？", "html": "更看好<b>模型突破上限</b>，还是<b>可控 Agent</b> 率先跑通？"},
+                    {"spoken": "欢迎在评论区留下你的判断。", "html": "欢迎在评论区留下你的判断"},
                 ],
             },
         ],
     }
 
-    desc_lines = [f"【硅谷 AI 前沿每日情报 | {report_date}】", "", "本期自动聚合过去 24-48 小时硅谷 AI 一线公开信源："]
+    desc_lines = [f"【硅谷 AI 前沿每日情报 | {report_date}】", "", "本期整理过去 24-48 小时硅谷 AI 一线公开信源："]
     for idx, it in enumerate(picked, start=1):
         desc_lines.append(f"{idx}. {_clean_rss_title(it['title'], it['source'])} ({it['source']})")
     desc_lines.append("")
     desc_lines.append("#AI新闻 #硅谷AI #大模型 #人工智能 #科技早报 #Shorts")
     yt_meta = {
-        "title": f"硅谷 AI 前沿每日情报速览（{report_date}）#Shorts",
+        "title": f"硅谷 AI 前沿每日情报（{report_date}）#Shorts",
         "description": "\n".join(desc_lines),
         "tags": ["AI新闻", "硅谷AI", "大模型", "人工智能", "科技早报", "Shorts"],
     }
@@ -528,39 +582,83 @@ def build_briefing_prompt(report_date: str, rss_items: list[dict]) -> str:
 
 
 def build_storyboard_prompt(report_date: str, briefing_md: str) -> str:
-    date_label = report_date.replace("-", " · ")
-    return f"""你是硅谷 AI 科技赛道的短视频编导。请把下面这份《硅谷 AI 前沿每日情报 | {report_date}》改写成一套可直接渲染成 **65–85 秒 9:16 竖屏短视频** 的 JSON 方案（严格 JSON 输出，不要解释文字）。
+    date_dot = report_date.replace("-", ".")
+    cn_md = _cn_month_day(report_date)
+    issue_label = _day_of_year_issue(report_date)
+    return f"""你是《MIT 科技评论》/《连线》风格的资深中文硅谷 AI 科技短视频编导。请把下面这份《硅谷 AI 前沿每日情报 | {report_date}》改写成一套 **瑞士科技期刊风（9:16 竖屏，实拍新闻图驱动，约 68–84 秒）** 的 JSON 分镜脚本（严格只输出合法 JSON，不要 Markdown 代码块或任何解释文字）。
 
-核心编导规则：
-1. 精选 **1–2 个最有反差、影响最大或与开发者/行业最相关** 的核心事件深挖，不要流水账堆砌全部新闻。
-2. 前 3 秒直接抛反差、悬念或关键数字，禁止寒暄。
-3. 把专业黑话翻译成生活化类比，讲清“是什么、为什么重要、对谁有影响”，严格忠于早报事实，绝不夸大或绝对化。
-4. **节奏与时长硬指标**：设计 **6 到 7 个场景**，每个场景严格写 **3 句** `lines`（结尾投票场景 2 句），全片共 **18–21 句**、每句 `spoken` 约 **16–22 个汉字**、全片口播总字数 **360–440 字**（在 `+14%` 语速下刚好 **60–80 秒**，不要短于 55 秒也不要超过 88 秒）；`spoken` 里英文缩写可直接写，数字写成中文读法更自然（如 `3.4%` 写 `百分之三点四`），而 `html` 字幕中保持直观数字并用 `<span class="kw-gold">`/`<span class="kw-red">`/`<span class="kw-cyan">`/`<span class="kw-green">` 高亮核心词。
-5. **语言要求**：所有画面标题、卡片正文（`body`/`bullets`/`option_a`/`option_b`/`cta`）、字幕与口播**必须全部使用简体中文**（仅公司名/模型名如 OpenAI、Claude、Gemini、NVIDIA 等专有名词保留英文），严禁把整句英文新闻标题直接放上画面！
-6. 每个场景从以下 5 种 `layout` 中选择最贴合内容的一种：
-   - `"split_vs"`: `data` = `{{"left_label","left_value","left_sub","right_label","right_value","right_sub"}}`
-   - `"stat_hero"`: `data` = `{{"stat_label","stat_value","stat_sub","bullets":["...","..."]}}`
-   - `"benchmark_bar"`: `data` = `{{"bar_label","bar_value","percent":35,"bar_note","cards":[{{"label","title","value"}}]}}`
-   - `"headline_cards"`: `data` = `{{"cards":[{{"tag","body"}}]}}`（2–3张卡片）
-   - `"poll_cta"`: `data` = `{{"option_a","option_b","cta"}}`（用于最后一个结尾互动场景）
+核心去“AI味”原则：
+1. 像真实硅谷科技记者冷静拆解一线动态，**严禁使用**“欢迎收看”“AI主播”“30秒速览”“第一条，关注……”“点赞关注明晚见”等机械模板套话。
+2. 严格忠于下方早报事实，绝不编造数据、机构或人名。
+3. **共 6 幕（scenes）**：第 1 幕 `dual_cover`（封面三大信号钩子）、第 2–5 幕 `hero_inset`（4 个核心硬核焦点，每幕配实拍主图 + 关键人物/地标画中画）、第 6 幕 `dual_outro`（分析师观察 + A/B 互动提问）。
+4. **节奏与排版硬指标**：
+   - 每幕 **2 句** `lines`（全片共 12 句，总口播约 360–440 字，在 `+6%` 语速下刚好 68–84 秒）。
+   - `spoken` 为自然口语，数字写成自然中文读法（如“四点五”“百分之三”）；
+   - `html` 为单行精炼字幕（**严格控制在 14–21 个字以内**，避免末尾单字折行），并在 1 个核心词外加 `<b>...</b>` 高亮（不要用 span）。
+   - `headline` 控制在 **13–18 个字以内**，紧凑有力；`highlight_phrase` 是 `headline` 中 4–8 字的子串，用于荧光笔高亮动画。
+5. **实拍配图映射**：
+   - `photo_key` 与 `inset_key` 只能从以下内置无水印实拍库中选择，尽量各幕不重复：
+     `"sf_bridge"`, `"googleplex"`, `"hassabis"`, `"frontier_sc"`, `"musk"`, `"openai_hq"`, `"altman"`, `"nyse"`, `"amodei"`, `"singapore"`, `"paris"`, `"jensen"`, `"jensen_stage"`, `"nvidia_hq"`, `"nvidia_gpu"`, `"spacex_launch"`, `"tesla_modely"`
+   - `hero_inset` 幕还可以提供 `photo_query`（2–3 个简洁英文纪实摄影检索词，供实时检索新闻配图；若搜不到则自动回退到 `photo_key`）。
+   - `accent` 只能从 `"#D9381E"`（瑞士红）、`"#1450B0"`（硅谷钴蓝）、`"#0D6B4A"`（深翠绿）、`"#9E2A2B"`（深酒红）中轮换选择。
 
-必须返回严格符合以下结构的 JSON 对象：
+严格返回以下 JSON 结构：
 {{
   "storyboard": {{
-    "brand": "硅谷 AI 前沿快报",
-    "date_label": "{date_label}",
+    "style": "swiss_tech_a",
+    "brand": "硅谷 AI 前沿",
+    "brand_en": "SILICON VALLEY AI REVIEW",
+    "date_dot": "{date_dot}",
+    "date_label": "{report_date.replace('-', ' · ')}",
+    "issue_label": "{issue_label}",
+    "cover": {{
+      "kicker": "SILICON VALLEY AI REVIEW · 深度情报",
+      "headline": "封面主标题(11-16字，可用冒号或问号自然分成两行)",
+      "tag1": "看点标签1(6-10字)",
+      "tag2": "看点标签2(6-10字)",
+      "photos": ["googleplex", "frontier_sc", "altman", "amodei"]
+    }},
     "scenes": [
       {{
-        "layout": "split_vs",
-        "kicker": "SILICON VALLEY BREAKING",
-        "title": "标题不超过14字",
-        "color": [255, 46, 76],
-        "source": "来源：...",
-        "flash": false,
-        "pre_pause": 0.15,
-        "data": {{}},
+        "layout": "dual_cover",
+        "section": "封面速览 · FRONTIER BRIEF",
+        "location": "SAN FRANCISCO · {date_dot}",
+        "headline": "封面场景卡片标题(13-18字)",
+        "highlight_phrase": "标题中4-8字高亮短语",
+        "stat_num": "3大信号",
+        "stat_label": "一句话概括三大焦点(<=16字)",
+        "stat_desc": "简短副说明(<=24字)",
+        "source": "综合 TechCrunch / Reuters 等媒体",
+        "accent": "#D9381E",
+        "photo_key": "sf_bridge",
+        "inset_key": "openai_hq",
+        "photo_query": "",
+        "caption_main": "SAN FRANCISCO BAY",
+        "caption_alt": "OPENAI HQ · MISSION BAY",
         "lines": [
-          {{"spoken": "口播句子", "html": "带高亮的字幕句子"}}
+          {{"spoken": "{cn_md}，硅谷 AI 圈同时亮起几盏关键信号灯。", "html": "{cn_md}，<b>硅谷 AI 圈</b>亮起关键信号灯"}},
+          {{"spoken": "用一句话点明今天最值得关注的反差与主线。", "html": "对应第二句单行字幕，含<b>高亮</b>"}}
+        ]
+      }},
+      {{
+        "layout": "hero_inset",
+        "section": "栏目名 · ENGLISH TAG",
+        "location": "CITY · ENTITY",
+        "headline": "本幕卡片标题(13-18字)",
+        "highlight_phrase": "标题中4-8字高亮短语",
+        "stat_num": "2-6字符核心指标",
+        "stat_label": "指标主说明(<=16字)",
+        "stat_desc": "一句事实补充(<=26字)",
+        "source": "信源：媒体名",
+        "accent": "#1450B0",
+        "photo_key": "googleplex",
+        "inset_key": "hassabis",
+        "photo_query": "two or three English photo words",
+        "caption_main": "UPPERCASE SCENE CAPTION",
+        "caption_alt": "UPPERCASE PERSON CAPTION",
+        "lines": [
+          {{"spoken": "第一句口播(18-32字)", "html": "单行字幕1，含<b>高亮</b>(<=21字)"}},
+          {{"spoken": "第二句口播(20-36字)", "html": "单行字幕2，含<b>高亮</b>(<=21字)"}}
         ]
       }}
     ]

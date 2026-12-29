@@ -72,6 +72,7 @@ jobs:
           echo "video_url=${BASE_URL}/silicon_valley_ai_daily_${REPORT_DATE}.mp4" >> "$GITHUB_OUTPUT"
           echo "cover_file=/tmp/sv_ai_out/silicon_valley_ai_daily_${REPORT_DATE}_cover.jpg" >> "$GITHUB_OUTPUT"
           echo "cover_url=${BASE_URL}/silicon_valley_ai_daily_${REPORT_DATE}_cover.jpg" >> "$GITHUB_OUTPUT"
+          echo "voice_swap_dir=/tmp/sv_ai_out/_voice_swap" >> "$GITHUB_OUTPUT"
           if [ "$EVENT_NAME" = "schedule" ] && [ -f "$REPORT_FILE" ]; then
             echo "Today's briefing (${REPORT_FILE}) already exists; skipping backup schedule run to prevent duplicate publishing."
             echo "skip_all=true" >> "$GITHUB_OUTPUT"
@@ -79,14 +80,18 @@ jobs:
             echo "skip_all=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Install ffmpeg, CJK fonts, Playwright, edge-tts, and numpy
+      - name: Install ffmpeg, FluidSynth, CJK fonts, Playwright, edge-tts, Pillow, and numpy
         if: ${{ steps.meta.outputs.skip_all != 'true' }}
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-noto-cjk
-          python -m pip install --quiet edge-tts numpy playwright
+          sudo apt-get install -y -qq ffmpeg fluidsynth fluid-soundfont-gm fonts-noto-cjk fonts-noto-cjk-extra
+          python -m pip install --quiet pillow edge-tts numpy playwright
           if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1; then
-            playwright install chromium
+            python -m playwright install --with-deps chromium
+            CHROME_BIN="$(find ~/.cache/ms-playwright -type f -name chrome -path '*chrome-linux*' | head -1)"
+            if [ -n "$CHROME_BIN" ]; then
+              sudo ln -sf "$CHROME_BIN" /usr/local/bin/chromium
+            fi
           fi
 
       - name: Generate daily AI briefing, storyboard JSON, YouTube meta, and WeChat copy
@@ -120,17 +125,25 @@ jobs:
       - name: Render 1080x1920 vertical video and cover image
         if: ${{ steps.meta.outputs.skip_all != 'true' }}
         env:
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
+          FISH_VOICE_ID: ${{ secrets.FISH_VOICE_ID }}
+          MINIMAX_API_KEY: ${{ secrets.MINIMAX_API_KEY }}
+          MINIMAX_VOICE_ID: ${{ secrets.MINIMAX_VOICE_ID }}
+          TTS_PROVIDER: ${{ secrets.TTS_PROVIDER }}
           STORYBOARD_FILE: ${{ steps.meta.outputs.storyboard_file }}
           VIDEO_FILE: ${{ steps.meta.outputs.video_file }}
           COVER_FILE: ${{ steps.meta.outputs.cover_file }}
+          VOICE_SWAP_DIR: ${{ steps.meta.outputs.voice_swap_dir }}
         run: |
           python3 scripts/silicon_valley_ai_video_builder.py \
             --storyboard "$STORYBOARD_FILE" \
             --out-mp4 "$VIDEO_FILE" \
             --out-cover "$COVER_FILE" \
+            --voice-swap-dir "$VOICE_SWAP_DIR" \
             --fps 30 \
-            --voice zh-CN-YunjianNeural \
-            --rate "+14%" \
+            --voice zh-CN-YunyangNeural \
+            --rate "+6%" \
             --workers 4
           ffprobe -v error -show_entries format=duration,size -of compact "$VIDEO_FILE"
 
@@ -150,7 +163,7 @@ jobs:
           fi
           gh release upload silicon-valley-ai-daily "$VIDEO_FILE" "$COVER_FILE" "$META_FILE" "$WECHAT_COPY_FILE" --clobber
 
-      - name: Sync video, cover, Markdown briefing, and WeChat copy to Google Drive (硅谷AI前沿每日情报/)
+      - name: Sync video, cover, Markdown briefing, WeChat copy, and voice-swap sidecars to Google Drive (硅谷AI前沿每日情报/)
         if: ${{ steps.meta.outputs.skip_all != 'true' && inputs.skip_gdrive != true }}
         continue-on-error: true
         env:
@@ -163,8 +176,9 @@ jobs:
           COVER_FILE: ${{ steps.meta.outputs.cover_file }}
           REPORT_FILE: ${{ steps.meta.outputs.report_file }}
           WECHAT_COPY_FILE: ${{ steps.meta.outputs.wechat_copy_file }}
+          VOICE_SWAP_DIR: ${{ steps.meta.outputs.voice_swap_dir }}
         run: |
-          python3 scripts/upload_to_gdrive.py --subfolder "$REPORT_DATE" "$VIDEO_FILE" "$COVER_FILE" "$REPORT_FILE" "$WECHAT_COPY_FILE"
+          python3 scripts/upload_to_gdrive.py --subfolder "$REPORT_DATE" "$VIDEO_FILE" "$COVER_FILE" "$REPORT_FILE" "$WECHAT_COPY_FILE" "$VOICE_SWAP_DIR"
 
       - name: Publish automatically to YouTube Shorts
         if: ${{ steps.meta.outputs.skip_all != 'true' && inputs.skip_youtube != true }}
