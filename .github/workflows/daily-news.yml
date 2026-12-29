@@ -57,7 +57,14 @@ jobs:
           INPUT_DATE: ${{ inputs.date }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          REPORT_DATE="${INPUT_DATE:-$(TZ=Asia/Shanghai date +%Y-%m-%d)}"
+          if [ -n "$INPUT_DATE" ]; then
+            REPORT_DATE="$INPUT_DATE"
+          elif [ "$EVENT_NAME" = "schedule" ]; then
+            # 15:57 / 16:27 定时任务若被 GitHub Actions 延迟到次日 00:00–07:59，仍归属前一日，避免用旧代码提前抢占明天日报
+            REPORT_DATE="$(TZ=Asia/Shanghai date -d '8 hours ago' +%Y-%m-%d)"
+          else
+            REPORT_DATE="$(TZ=Asia/Shanghai date +%Y-%m-%d)"
+          fi
           BASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/daily-videos"
           echo "report_date=${REPORT_DATE}" >> "$GITHUB_OUTPUT"
           echo "video_file=/tmp/video_out/${REPORT_DATE}-daily-briefing.mp4" >> "$GITHUB_OUTPUT"
