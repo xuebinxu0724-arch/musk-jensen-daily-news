@@ -169,29 +169,79 @@ def release_asset_urls(series: str, report_date: str, repo: str = REPO) -> dict[
     raise ValueError(f"Unsupported series: {series}")
 
 
-def _download_file(url: str, dest: Path, required: bool = True) -> Path | None:
+def _download_file(url: str, dest: Path, required: bool = True, max_retries: int = 5) -> Path | None:
+    import http.client
+
     dest.parent.mkdir(parents=True, exist_ok=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "MuskJensenWeChatPublisher/1.0"})
-    try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            data = resp.read()
-        dest.write_bytes(data)
-        size_mb = len(data) / (1024 * 1024)
-        print(f"  ✓ 已下载 {dest.name} ({size_mb:.2f} MB)")
-        return dest
-    except urllib.error.HTTPError as exc:
-        if not required and exc.code == 404:
-            print(f"  - 可选素材暂不存在（HTTP 404），已跳过：{url}")
-            return None
-        raise RuntimeError(
-            f"下载失败 (HTTP {exc.code}): {url}\n"
-            "请确认该日期的视频已由 GitHub Actions 生成，或先在终端开启代理（pon）后重试。"
-        ) from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError(
-            f"无法连接 GitHub 下载素材: {exc}\n"
-            "提示：如果在国内网络，请先执行 `pon` 开启终端代理后再运行本脚本。"
-        ) from exc
+    part_path = dest.with_name(dest.name + ".part")
+    last_err: Exception | None = None
+
+    for attempt in range(1, max_retries + 1):
+        existing = part_path.stat().st_size if part_path.is_file() else 0
+        headers = {"User-Agent": "MuskJensenWeChatPublisher/1.0"}
+        if existing > 0:
+            headers["Range"] = f"bytes={existing}-"
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                status = getattr(resp, "status", 200)
+                if status == 206 and existing > 0:
+                    mode = "ab"
+                    content_range = resp.headers.get("Content-Range", "")
+                    total_match = re.search(r"/(\d+)\s*$", content_range)
+                    expected_total = int(total_match.group(1)) if total_match else None
+                else:
+                    mode = "wb"
+                    existing = 0
+                    cl = resp.headers.get("Content-Length")
+                    expected_total = int(cl) if cl and cl.isdigit() else None
+
+                with part_path.open(mode) as fh:
+                    while True:
+                        chunk = resp.read(256 * 1024)
+                        if not chunk:
+                            break
+                        fh.write(chunk)
+
+            final_size = part_path.stat().st_size
+            if expected_total is not None and final_size < expected_total:
+                raise http.client.IncompleteRead(b"", expected_total - final_size)
+
+            part_path.replace(dest)
+            size_mb = final_size / (1024 * 1024)
+            print(f"  ✓ 已下载 {dest.name} ({size_mb:.2f} MB)")
+            return dest
+        except urllib.error.HTTPError as exc:
+            if exc.code == 416 and part_path.is_file() and part_path.stat().st_size > 0:
+                part_path.unlink(missing_ok=True)
+                continue
+            if not required and exc.code == 404:
+                part_path.unlink(missing_ok=True)
+                print(f"  - 可选素材暂不存在（HTTP 404），已跳过：{url}")
+                return None
+            if exc.code in {429, 500, 502, 503, 504} and attempt < max_retries:
+                last_err = exc
+                time.sleep(2.0 * attempt)
+                continue
+            raise RuntimeError(
+                f"下载失败 (HTTP {exc.code}): {url}\n"
+                "请确认该日期的视频已由 GitHub Actions 生成，或先在终端开启代理（pon）后重试。"
+            ) from exc
+        except (http.client.IncompleteRead, http.client.HTTPException, urllib.error.URLError, TimeoutError, OSError) as exc:
+            last_err = exc
+            if attempt < max_retries:
+                done_mb = (part_path.stat().st_size / (1024 * 1024)) if part_path.is_file() else 0.0
+                print(
+                    f"  ⚠️ 下载中断（已下载 {done_mb:.1f} MB，第 {attempt}/{max_retries} 次），正在断点续传..."
+                )
+                time.sleep(2.0 * attempt)
+                continue
+            raise RuntimeError(
+                f"无法完成从 GitHub 下载素材（已重试 {max_retries} 次）: {exc}\n"
+                "提示：如果在国内网络，请先执行 `pon` 开启终端代理后再运行本脚本。"
+            ) from exc
+
+    raise RuntimeError(f"下载失败: {last_err}")
 
 
 def prepare_asset(
