@@ -580,16 +580,36 @@ class PipelineTests(unittest.TestCase):
         upload_body = mock_open.call_args_list[4].args[0].data.decode("utf-8")
         self.assertIn("date_dir_15", upload_body)
 
-    def test_burned_subtitles_disabled_by_default(self) -> None:
-        from src.storyboard import build_fallback_storyboard
-        from src.video_generator import _should_burn_subtitles, render_daily_video
+    def test_editorial_video_renderer_and_subtitle_toggle(self) -> None:
+        from src.storyboard import build_fallback_storyboard, sanitize_subtitle_html
+        from src.video_generator import (
+            _day_of_year_vol,
+            _format_cover_title_html,
+            _is_acceptable_wikimedia_title,
+            _should_burn_subtitles,
+            render_daily_video,
+        )
 
+        # Version A editorial subtitle bar is enabled by default, and can be disabled via BURN_SUBTITLES=false
         with patch.dict("os.environ", {"BURN_SUBTITLES": ""}, clear=False):
+            self.assertTrue(_should_burn_subtitles())
+        with patch.dict("os.environ", {"BURN_SUBTITLES": "false"}, clear=False):
             self.assertFalse(_should_burn_subtitles())
         with patch.dict("os.environ", {"BURN_SUBTITLES": "true"}, clear=False):
             self.assertTrue(_should_burn_subtitles())
         self.assertFalse(_should_burn_subtitles(explicit=False))
         self.assertTrue(_should_burn_subtitles(explicit=True))
+
+        # Subtitle sanitizer preserves <b>...</b> and escapes unsafe markup
+        self.assertEqual(
+            sanitize_subtitle_html("<b>SpaceX</b> <script>x</script> 进展"),
+            "<b>SpaceX</b> x 进展",
+        )
+        self.assertEqual(_day_of_year_vol("2026-12-29"), "VOL.363")
+        self.assertIn('<span class="hl">', _format_cover_title_html("SpaceX 芯片联手：英伟达迎大考"))
+        self.assertTrue(_is_acceptable_wikimedia_title("File:SpaceX Falcon 9 launch.jpg"))
+        self.assertFalse(_is_acceptable_wikimedia_title("File:Elon Musk caricature.png"))
+        self.assertFalse(_is_acceptable_wikimedia_title("File:NVIDIA H100 (极客湾Geekerwan).png"))
 
         sb = build_fallback_storyboard("2026-12-20", {"musk": [], "jensen": []})
         captured_cmds: list[list[str]] = []
@@ -602,28 +622,29 @@ class PipelineTests(unittest.TestCase):
             out_mp4 = Path(tmp) / "out.mp4"
             with (
                 patch("shutil.which", return_value="/usr/bin/ffmpeg"),
-                patch("src.video_generator._find_edge_tts", return_value="/usr/bin/edge-tts"),
-                patch("src.video_generator._find_first_existing", return_value="/usr/share/fonts/test.ttc"),
+                patch("src.video_generator._find_chrome", return_value="/usr/bin/google-chrome"),
                 patch(
-                    "src.video_generator._build_voice_track",
-                    return_value=(Path(tmp) / "voice.wav", [5.0, 8.0, 8.0, 8.0, 6.0], [(0.5, 2.0, "测试")], 33.2),
+                    "src.video_generator.build_editorial_scenes_spec",
+                    return_value=(
+                        [{"num": "01", "layout": "dual_cover", "photo_main": "musk", "photo_alt": "jensen"}],
+                        {"musk": "data:image/jpeg;base64,AA==", "jensen": "data:image/jpeg;base64,AA=="},
+                        [[("测试", "<b>测试</b>")]],
+                    ),
+                ),
+                patch(
+                    "src.video_generator._build_editorial_timeline_and_voice",
+                    return_value=(Path(tmp) / "voice.wav", [(0.0, 4.0)], [{"start": 0.3, "end": 2.0, "html": "<b>测试</b>"}], 4.0),
                 ),
                 patch("src.video_generator._render_bgm_wav", return_value=None),
-                patch("src.video_generator._make_outro_background", return_value=Path(tmp) / "bg.jpg"),
-                patch("src.video_generator._resolve_background", return_value=Path(tmp) / "bg.jpg"),
-                patch("src.video_generator._render_cover_overlay"),
-                patch("src.video_generator._render_story_overlay"),
-                patch("src.video_generator._render_outro_overlay"),
-                patch("src.video_generator._build_scene_clip"),
-                patch("src.video_generator.write_ass_subtitles") as mock_ass,
+                patch("src.video_generator._mix_audio", return_value=Path(tmp) / "mixed.m4a"),
+                patch("src.video_generator._make_grain_data_uri", return_value="data:image/png;base64,AA=="),
+                patch("src.video_generator._render_frame_chunk") as mock_render_chunk,
                 patch("subprocess.run", side_effect=fake_run),
-                patch.dict("os.environ", {"BURN_SUBTITLES": ""}, clear=False),
             ):
-                render_daily_video(sb, out_mp4)
-            mock_ass.assert_not_called()
+                render_daily_video(sb, out_mp4, burn_subtitles=False, workers=1)
+            mock_render_chunk.assert_called_once()
             self.assertEqual(len(captured_cmds), 1)
-            fc_idx = captured_cmds[0].index("-filter_complex") + 1
-            self.assertNotIn("ass='", captured_cmds[0][fc_idx])
+            self.assertIn("libx264", captured_cmds[0])
 
 
 if __name__ == "__main__":

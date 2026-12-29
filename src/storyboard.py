@@ -1,7 +1,10 @@
-"""Generate a 5-scene vertical short-video storyboard plus WeChat Channels & YouTube Shorts publish copy."""
+"""Generate a Warm Print Editorial (WSJ / FT style) vertical short-video storyboard
+plus WeChat Channels & YouTube Shorts publish copy.
+"""
 
 from __future__ import annotations
 
+import html as html_lib
 import json
 import logging
 import re
@@ -15,6 +18,42 @@ from .summarizer import call_gemini_with_fallback, call_openai, resolve_ai_provi
 logger = logging.getLogger(__name__)
 
 VALID_THEMES = {"orbital", "robotics", "datacenter"}
+VALID_INSET_KEYS = {
+    "musk",
+    "jensen",
+    "jensen_stage",
+    "nvidia_hq",
+    "spacex_launch",
+    "tesla_modely",
+}
+
+_EDITORIAL_ACCENT_HEX: list[str] = [
+    "#C8281E",  # WSJ / Economist editorial crimson
+    "#1F5B8C",  # Broadsheet deep slate blue
+    "#1E6B3A",  # Financial Times / NVIDIA deep pine green
+    "#9E2A2B",  # Archival burgundy
+]
+
+_STORY_ACCENTS: list[tuple[int, int, int]] = [
+    (200, 40, 30),
+    (31, 91, 140),
+    (30, 107, 58),
+    (158, 42, 43),
+]
+
+_DEFAULT_THEMES = ["orbital", "robotics", "datacenter"]
+
+_DEFAULT_INSET_BY_THEME = {
+    "orbital": ("jensen_stage", "JENSEN HUANG · NVIDIA"),
+    "robotics": ("musk", "ELON MUSK · TESLA"),
+    "datacenter": ("nvidia_hq", "NVIDIA HQ · SANTA CLARA"),
+}
+
+_DEFAULT_CAPTION_BY_THEME = {
+    "orbital": "SPACEX LAUNCH ARCHIVE",
+    "robotics": "TESLA MODEL Y",
+    "datacenter": "NVIDIA SILICON ARCHITECTURE",
+}
 
 
 @dataclass
@@ -27,6 +66,19 @@ class StorySlide:
     theme: str
     accent_rgb: tuple[int, int, int]
     narration_lines: list[str]
+    # Version A Warm Print Editorial fields (optional, auto-populated with clean defaults)
+    section: str = ""
+    location: str = ""
+    headline: str = ""
+    highlight_phrase: str = ""
+    stat_num: str = ""
+    stat_label: str = ""
+    photo_query: str = ""
+    inset_key: str = ""
+    photo_caption: str = ""
+    inset_caption: str = ""
+    accent_hex: str = "#C8281E"
+    subtitle_lines: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -64,53 +116,95 @@ class VideoStoryboard:
     cover_tags: list[str]
     cover_narration: list[str]
     stories: list[StorySlide] = field(default_factory=list)
-    outro_headline: str = "AI 算力与产业前沿"
+    outro_headline: str = "算力扩张与产业变局"
     outro_quote: str = ""
     outro_narration: list[str] = field(default_factory=list)
     publish_copy: PublishCopy | None = None
-
-
-_STORY_ACCENTS: list[tuple[int, int, int]] = [
-    (118, 185, 0),   # NVIDIA emerald
-    (56, 189, 248),  # Tesla / SpaceX sky blue
-    (250, 204, 21),  # Editorial amber gold
-]
-
-_DEFAULT_THEMES = ["orbital", "robotics", "datacenter"]
+    # Version A Warm Print Editorial cover & outro metadata
+    cover_headline: str = ""
+    cover_highlight: str = ""
+    cover_stat_num: str = ""
+    cover_stat_label: str = ""
+    cover_stat_desc: str = ""
+    cover_subtitle_lines: list[str] = field(default_factory=list)
+    outro_highlight: str = ""
+    outro_stat_num: str = "A / B"
+    outro_stat_label: str = ""
+    outro_subtitle_lines: list[str] = field(default_factory=list)
 
 
 def _build_storyboard_prompt(report_date: str, summary_md: str) -> str:
-    return f"""你是顶级科技短视频编导兼新媒体运营专家。请把下面 {report_date} 的《马斯克 & 黄仁勋每日动态简报》改写为一条 **5 分镜竖屏口播短视频脚本**，并同时生成可直接发布的 **微信视频号** 与 **YouTube Shorts** 标题、简介与话题标签。严格只输出合法 JSON（不要 Markdown 代码块，不要多余解释）。
+    cn_md = _cn_month_day(report_date)
+    return f"""你是《华尔街日报》/《金融时报》风格的资深中文科技财经短视频编导。请把下面 {report_date} 的《马斯克 & 黄仁勋每日动态简报》改写为一条 **暖纸报刊拼贴风（9:16 竖屏）深度速报短视频脚本**，并生成可直接发布的微信视频号与 YouTube Shorts 文案。严格只输出合法 JSON（不要 Markdown 代码块，不要任何多余解释）。
 
-JSON 格式要求：
+核心去“AI味”风格要求：
+- 像真实财经专栏记者娓娓道来，**严禁使用**“AI主播”“30秒速览”“第一条，关注……”“每天晚间，简报自动送达”“Powered by AI”等机械模板腔。
+- 严格基于简报事实，不得编造数字、机构或引语。
+- 标题控制在 14–18 字以内，避免单字换行；每条字幕控制在 14–22 字以内，可在 1 个核心词外加 `<b>...</b>` 高亮。
+- 口播台词（narration_lines）与字幕（subtitle_lines）一一对应、数量相同；口播中的阿拉伯数字请写成自然中文读法（如“十五点二”“五百一十二”），字幕中保留简洁阿拉伯数字（如“15.2”“512”）。
+
+JSON 结构如下：
 {{
-  "cover_tags": ["01 四个字标签", "02 四个字标签", "03 四个字标签"],
-  "cover_narration": ["12月4日科技简报", "30秒速览马斯克与黄仁勋最新动态"],
+  "cover_headline": "开篇双雄封面大标题(12-17字，点出今日两大焦点反差)",
+  "cover_highlight": "cover_headline中需要荧光笔高亮的4-8字短语",
+  "cover_stat_num": "封面大数字或关键词(2-6字符，如 2027 / 15.2 / 双线)",
+  "cover_stat_label": "封面数字短标签(8-14字)",
+  "cover_stat_desc": "封面一句话副标(14-24字)",
+  "cover_tags": ["今日焦点1(<=8字)", "今日焦点2(<=8字)", "今日焦点3(<=8字)"],
+  "cover_narration": [
+    "{cn_md}，马斯克和黄仁勋，再次站上风暴眼。",
+    "一句话点出今天最核心的看点与反差。"
+  ],
+  "cover_subtitle_lines": [
+    "{cn_md}，<b>马斯克</b>和<b>黄仁勋</b>再次站上风暴眼",
+    "对应第二句的精炼字幕，可用<b>高亮</b>"
+  ],
   "stories": [
     {{
+      "section": "栏目名 · ENGLISH TAG（如 航天与算力 · SPACEX × NVIDIA）",
+      "location": "机构或地点大写英文（如 WALL STREET · WEDBUSH）",
       "badge": "01 · 四个字主题",
-      "title_lines": ["第一行标题(6-9字)", "第二行标题(6-9字)"],
-      "body": "精炼中文摘要，60到85字之间，事实严格来自简报",
+      "headline": "报纸卡片标题(13-18字，紧凑有力)",
+      "highlight_phrase": "headline中用荧光笔高亮的4-8字短语",
+      "title_lines": ["第一行(6-9字)", "第二行(6-9字)"],
+      "stat_num": "卡片大数字(2-6字符，如 44家 / v15.2 / +512)",
+      "stat_label": "大数字主说明(8-14字)",
+      "body": "一句精炼事实补充(18-32字，直接放在大数字下方作副说明)",
       "metrics": [["标签1(4字)", "关键词1(<=10字)"], ["标签2(4字)", "关键词2(<=10字)"]],
-      "footer": "来源：媒体1 · 媒体2 · 每日科技简报",
+      "footer": "信源：媒体1 / 媒体2",
       "theme": "orbital",
+      "photo_query": "2-3 concise English documentary photo keywords (e.g. 'SpaceX Falcon 9 launch', 'Tesla Model Y', 'Singapore skyline', 'semiconductor wafer')",
+      "photo_caption": "UPPERCASE SHORT PHOTO CAPTION (<=28 chars)",
+      "inset_key": "jensen_stage",
+      "inset_caption": "JENSEN HUANG · NVIDIA",
       "narration_lines": [
-        "第一条，简短主题(<=16字)",
-        "核心事件第一句(<=20字)",
-        "核心进展第二句(<=20字)"
+        "自然口语切入句(10-20字)",
+        "核心事实展开句(16-30字)",
+        "延展背景或影响句(14-26字)"
+      ],
+      "subtitle_lines": [
+        "对应第1句精炼字幕(<=20字)",
+        "对应第2句字幕，含<b>关键词</b>(<=22字)",
+        "对应第3句字幕，含<b>关键词</b>(<=22字)"
       ]
     }}
   ],
-  "outro_headline": "总结短标题(8-12字)",
-  "outro_quote": "2到3段精炼关联观察，总计70-110字，用\\n\\n分段",
+  "outro_headline": "收尾观察问句(12-18字，引发思考)",
+  "outro_highlight": "outro_headline中高亮的4-7字短语",
+  "outro_stat_num": "A / B",
+  "outro_stat_label": "A：观点一(<=9字)  |  B：观点二(<=9字)",
+  "outro_quote": "欢迎在评论区留下你的判断（12-26字）",
   "outro_narration": [
-    "总结句第一句(<=20字)",
-    "总结句第二句(<=20字)",
-    "每天晚间，简报自动送达"
+    "一句总结今日两大主线反差(16-26字)",
+    "一句自然抛出 A/B 互动提问并引导评论区聊聊(16-28字)"
+  ],
+  "outro_subtitle_lines": [
+    "对应第1句字幕，含<b>高亮</b>(<=22字)",
+    "对应第2句互动问句字幕(<=22字)"
   ],
   "publish": {{
     "wechat_title": "吸睛短标题(10-16字，适合做视频号封面大字)",
-    "wechat_cover_subtitle": "封面副标题(10-16字，点明马斯克与黄仁勋今日看点)",
+    "wechat_cover_subtitle": "封面副标题(10-18字，点明马斯克与黄仁勋今日看点)",
     "wechat_description": "适合微信视频号的发布文案(50-90字，结尾附5个热门话题标签如 #马斯克 #黄仁勋 #英伟达 #SpaceX #AI前沿)",
     "youtube_title": "YouTube Shorts 吸睛标题(30-75字，中英关键词结合，结尾必须包含 #Shorts)",
     "youtube_description": "YouTube Shorts 简介(3条要点总结 + #Shorts #ElonMusk #JensenHuang #NVIDIA #SpaceX #AI)",
@@ -119,14 +213,13 @@ JSON 格式要求：
 }}
 
 严格约束：
-1. stories 必须恰好包含 **3 条**（覆盖今日最重磅的马斯克/SpaceX/Tesla 与 黄仁勋/NVIDIA 动态）。
-2. theme 只能从 "orbital"（太空/SpaceX/算力上星）、"robotics"（特斯拉/机器人/汽车/马斯克）、"datacenter"（英伟达/芯片/AI基建/听证会）中选择，尽量 3 条不重复。
-3. **每一条 narration_lines（用于同步单行字幕与语音播报）必须控制在 6~20 个字以内**，口语化自然顺口，不要带括号或链接。
-4. cover_narration 里的日期请使用 {report_date} 对应的中文月日（如“12月4日科技简报”）。
-5. publish.youtube_title 必须以 `#Shorts` 结尾且不超过 95 字符。
+1. stories 包含 **3 到 4 条**核心新闻（必须同时覆盖马斯克旗下与黄仁勋/英伟达的当日重点）。
+2. theme 只能从 "orbital"（SpaceX/星链/航天）、"robotics"（特斯拉/FSD/机器人/xAI）、"datacenter"（英伟达/芯片/合规/算力）中选择。
+3. inset_key 只能从 "musk"、"jensen"、"jensen_stage"、"nvidia_hq"、"spacex_launch"、"tesla_modely" 中选择，尽量各幕不重复。
+4. publish.youtube_title 必须以 `#Shorts` 结尾且不超过 95 字符。
 
 以下是今日简报正文：
-{summary_md[:4500]}
+{summary_md[:4800]}
 """
 
 
@@ -142,15 +235,47 @@ def _extract_json_object(raw_text: str) -> dict[str, Any]:
     return json.loads(text[start : end + 1])
 
 
-def _clean_narration(lines: list[Any], fallback: list[str]) -> list[str]:
+def _clean_narration(lines: list[Any], fallback: list[str], max_len: int = 44) -> list[str]:
     cleaned: list[str] = []
     for line in lines or []:
         s = re.sub(r"https?://\S+", "", str(line)).strip()
         s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)
+        s = re.sub(r"</?b>", "", s, flags=re.IGNORECASE)
         s = re.sub(r"[*_`#]", "", s).strip()
         if s:
-            cleaned.append(s[:26])
+            cleaned.append(s[:max_len])
     return cleaned if cleaned else fallback
+
+
+def sanitize_subtitle_html(raw: str) -> str:
+    """Escape arbitrary HTML while preserving only safe <b>...</b> keyword highlights."""
+    cleaned = re.sub(r"https?://\S+", "", str(raw or "")).strip()
+    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
+    tokens = re.split(r"(<b>.*?</b>)", cleaned, flags=re.IGNORECASE)
+    parts: list[str] = []
+    for tok in tokens:
+        m = re.fullmatch(r"<b>(.*?)</b>", tok, flags=re.IGNORECASE)
+        if m:
+            inner = html_lib.escape(re.sub(r"<[^>]+>", "", m.group(1)).strip())
+            if inner:
+                parts.append(f"<b>{inner}</b>")
+        else:
+            parts.append(html_lib.escape(re.sub(r"<[^>]+>", "", tok)))
+    return "".join(parts).strip()
+
+
+def _align_subtitle_lines(
+    raw_subs: list[Any] | None,
+    narration_lines: list[str],
+) -> list[str]:
+    cleaned_subs = [sanitize_subtitle_html(str(s)) for s in (raw_subs or []) if str(s).strip()]
+    out: list[str] = []
+    for i, spoken in enumerate(narration_lines):
+        if i < len(cleaned_subs) and cleaned_subs[i]:
+            out.append(cleaned_subs[i])
+        else:
+            out.append(html_lib.escape(spoken[:26]))
+    return out
 
 
 def _cn_month_day(report_date: str) -> str:
@@ -165,20 +290,20 @@ def _build_default_publish_copy(
     stories: list[StorySlide],
 ) -> PublishCopy:
     cn_md = _cn_month_day(report_date)
-    h1 = "".join(stories[0].title_lines) if stories else "马斯克与黄仁勋最新动态"
-    h2 = "".join(stories[1].title_lines) if len(stories) > 1 else "SpaceX 与 Tesla 进展"
-    h3 = "".join(stories[2].title_lines) if len(stories) > 2 else "英伟达 AI 算力动态"
+    h1 = (stories[0].headline or "".join(stories[0].title_lines)) if stories else "马斯克与黄仁勋最新动态"
+    h2 = (stories[1].headline or "".join(stories[1].title_lines)) if len(stories) > 1 else "SpaceX 与 Tesla 进展"
+    h3 = (stories[2].headline or "".join(stories[2].title_lines)) if len(stories) > 2 else "英伟达 AI 算力动态"
 
     wechat_title = h1[:16]
-    wechat_cover_subtitle = f"{cn_md} · 马斯克 & 黄仁勋速览"
+    wechat_cover_subtitle = f"{cn_md} · 马斯克 & 黄仁勋速报"
     wechat_description = (
-        f"【{cn_md}科技简报】45秒速览今日全球科技核心动态：\n"
-        f"1️⃣ {h1}\n2️⃣ {h2}\n3️⃣ {h3}\n"
+        f"【{cn_md}双雄速报】马斯克与黄仁勋今日核心动态：\n"
+        f"1. {h1}\n2. {h2}\n3. {h3}\n"
         "#马斯克 #黄仁勋 #英伟达 #特斯拉 #SpaceX #AI前沿"
     )
-    yt_title = f"{cn_md}科技简报：{h1[:42]} | 马斯克 & 黄仁勋 #Shorts"
+    yt_title = f"{cn_md}双雄速报：{h1[:42]} | 马斯克 & 黄仁勋 #Shorts"
     yt_desc = (
-        f"{report_date} 马斯克 & 黄仁勋每日科技动态简报（AI 语音播报 + 同步字幕）：\n"
+        f"{report_date} 马斯克 & 黄仁勋每日科技财经速报：\n"
         f"• {h1}\n• {h2}\n• {h3}\n\n"
         "#Shorts #马斯克 #黄仁勋 #ElonMusk #JensenHuang #NVIDIA #Tesla #SpaceX #AI"
     )
@@ -245,43 +370,67 @@ def _parse_storyboard_dict(
 
     raw_tags = [str(t).strip()[:12] for t in (data.get("cover_tags") or []) if str(t).strip()]
     while len(raw_tags) < 3:
-        raw_tags.append(f"0{len(raw_tags) + 1} 前沿动态")
+        raw_tags.append(f"焦点0{len(raw_tags) + 1}")
     cover_tags = raw_tags[:3]
 
     cover_narration = _clean_narration(
         data.get("cover_narration") or [],
-        [f"{cn_md}科技简报", "30秒速览马斯克与黄仁勋最新动态"],
+        [f"{cn_md}，马斯克和黄仁勋再次站上焦点。", "一起来看看今天最值得关注的两大变化。"],
     )
+    cover_subtitle_lines = _align_subtitle_lines(data.get("cover_subtitle_lines"), cover_narration)
 
     stories_raw = data.get("stories") or []
     if len(stories_raw) < 3:
-        raise ValueError(f"Expected 3 stories, got {len(stories_raw)}")
+        raise ValueError(f"Expected at least 3 stories, got {len(stories_raw)}")
 
     stories: list[StorySlide] = []
-    for idx, entry in enumerate(stories_raw[:3]):
+    for idx, entry in enumerate(stories_raw[:4]):
         title_lines = [str(t).strip()[:14] for t in (entry.get("title_lines") or []) if str(t).strip()]
+        headline = str(entry.get("headline") or "").strip()[:26]
+        if not headline:
+            headline = "".join(title_lines) if title_lines else "今日科技核心动态"
         if not title_lines:
-            title_lines = ["今日科技重磅动态"]
+            mid = max(6, len(headline) // 2)
+            title_lines = [headline[:mid], headline[mid:]] if len(headline) > 10 else [headline]
         title_lines = title_lines[:2]
 
+        highlight_phrase = str(entry.get("highlight_phrase") or "").strip()[:12]
+        if highlight_phrase and highlight_phrase not in headline:
+            highlight_phrase = ""
+
         body = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", str(entry.get("body", ""))).strip()
-        body = re.sub(r"[*_`]", "", body)[:110] or "详见今日完整文字简报。"
+        body = re.sub(r"[*_`]", "", body)[:90] or "核心进展详见今日深度文字简报。"
 
         metrics: list[tuple[str, str]] = []
         for pair in (entry.get("metrics") or [])[:2]:
             if isinstance(pair, (list, tuple)) and len(pair) >= 2:
-                metrics.append((str(pair[0]).strip()[:8], str(pair[1]).strip()[:14]))
+                metrics.append((str(pair[0]).strip()[:10], str(pair[1]).strip()[:14]))
 
         theme = str(entry.get("theme", "")).strip().lower()
         if theme not in VALID_THEMES:
             theme = _DEFAULT_THEMES[idx % len(_DEFAULT_THEMES)]
 
         badge = str(entry.get("badge") or f"0{idx + 1} · 焦点动态").strip()[:16]
-        footer = str(entry.get("footer") or "来源：每日科技简报 · 自动聚合").strip()[:48]
+        section = str(entry.get("section") or badge).strip()[:28]
+        location = str(entry.get("location") or f"BRIEFING · {date_dot}").strip()[:32]
+        stat_num = str(entry.get("stat_num") or (metrics[0][1] if metrics else f"0{idx + 1}")).strip()[:10]
+        stat_label = str(entry.get("stat_label") or (metrics[0][0] if metrics else "关键进展")).strip()[:24]
+
+        default_inset_key, default_inset_cap = _DEFAULT_INSET_BY_THEME[theme]
+        inset_key = str(entry.get("inset_key") or "").strip().lower()
+        if inset_key not in VALID_INSET_KEYS:
+            inset_key = default_inset_key
+        inset_caption = str(entry.get("inset_caption") or default_inset_cap).strip()[:28]
+
+        photo_query = re.sub(r"[^A-Za-z0-9\s\-]", "", str(entry.get("photo_query") or "")).strip()[:48]
+        photo_caption = str(entry.get("photo_caption") or _DEFAULT_CAPTION_BY_THEME[theme]).strip()[:32]
+
+        footer = str(entry.get("footer") or "信源：公开报道整理").strip()[:48]
         narr = _clean_narration(
             entry.get("narration_lines") or [],
-            [badge.replace("·", "，"), title_lines[0]],
+            [headline, body[:28]],
         )
+        sub_lines = _align_subtitle_lines(entry.get("subtitle_lines"), narr)
 
         stories.append(
             StorySlide(
@@ -293,18 +442,44 @@ def _parse_storyboard_dict(
                 theme=theme,
                 accent_rgb=_STORY_ACCENTS[idx % len(_STORY_ACCENTS)],
                 narration_lines=narr,
+                section=section,
+                location=location,
+                headline=headline,
+                highlight_phrase=highlight_phrase,
+                stat_num=stat_num,
+                stat_label=stat_label,
+                photo_query=photo_query,
+                inset_key=inset_key,
+                photo_caption=photo_caption,
+                inset_caption=inset_caption,
+                accent_hex=_EDITORIAL_ACCENT_HEX[idx % len(_EDITORIAL_ACCENT_HEX)],
+                subtitle_lines=sub_lines,
             )
         )
 
-    outro_headline = str(data.get("outro_headline") or "前沿算力 × 产业趋势").strip()[:16]
+    cover_headline = str(data.get("cover_headline") or f"马斯克与黄仁勋：{stories[0].headline[:10]}").strip()[:24]
+    cover_highlight = str(data.get("cover_highlight") or "").strip()[:12]
+    if cover_highlight and cover_highlight not in cover_headline:
+        cover_highlight = ""
+    cover_stat_num = str(data.get("cover_stat_num") or report_date[:4]).strip()[:8]
+    cover_stat_label = str(data.get("cover_stat_label") or f"{cn_md}双雄焦点速览").strip()[:22]
+    cover_stat_desc = str(data.get("cover_stat_desc") or " · ".join(cover_tags[:2])).strip()[:36]
+
+    outro_headline = str(data.get("outro_headline") or "算力扩张与产业变局，你怎么看？").strip()[:24]
+    outro_highlight = str(data.get("outro_highlight") or "").strip()[:12]
+    if outro_highlight and outro_highlight not in outro_headline:
+        outro_highlight = ""
+    outro_stat_num = str(data.get("outro_stat_num") or "A / B").strip()[:8]
+    outro_stat_label = str(data.get("outro_stat_label") or "A：算力需求继续爆发  |  B：监管风险先兑现").strip()[:34]
     outro_quote = str(data.get("outro_quote") or "").strip()[:180]
     if not outro_quote:
-        outro_quote = "马斯克旗下企业与英伟达正在人工智能算力、航天与机器人赛道持续加速演进。"
+        outro_quote = "欢迎在评论区留下你的判断。"
 
     outro_narration = _clean_narration(
         data.get("outro_narration") or [],
-        ["以上就是今日马斯克与黄仁勋核心动态", "每天晚间，简报自动送达"],
+        ["一边是算力与航天加速落地，一边是市场与监管双重考验。", "你更看好哪一边？欢迎评论区聊聊。"],
     )
+    outro_subtitle_lines = _align_subtitle_lines(data.get("outro_subtitle_lines"), outro_narration)
 
     publish_copy = _parse_publish_copy(data.get("publish"), report_date, stories)
 
@@ -319,6 +494,16 @@ def _parse_storyboard_dict(
         outro_quote=outro_quote,
         outro_narration=outro_narration,
         publish_copy=publish_copy,
+        cover_headline=cover_headline,
+        cover_highlight=cover_highlight,
+        cover_stat_num=cover_stat_num,
+        cover_stat_label=cover_stat_label,
+        cover_stat_desc=cover_stat_desc,
+        cover_subtitle_lines=cover_subtitle_lines,
+        outro_highlight=outro_highlight,
+        outro_stat_num=outro_stat_num,
+        outro_stat_label=outro_stat_label,
+        outro_subtitle_lines=outro_subtitle_lines,
     )
 
 
@@ -339,57 +524,103 @@ def build_fallback_storyboard(
             return items[idx].title, items[idx].source
         return default_title, default_src
 
-    m1_t, m1_s = _pick(musk_items, 0, "SpaceX 与 Tesla 最新产业进展", "综合资讯")
-    m2_t, m2_s = _pick(musk_items, 1, "xAI 与马斯克旗下公司最新动态", "综合资讯")
-    j1_t, j1_s = _pick(jensen_items, 0, "黄仁勋与英伟达 AI 算力最新动态", "综合资讯")
+    m1_t, m1_s = _pick(musk_items, 0, "SpaceX 与星链最新产业进展", "公开报道")
+    m2_t, m2_s = _pick(musk_items, 1, "特斯拉自动驾驶与机器人布局", "公开报道")
+    j1_t, j1_s = _pick(jensen_items, 0, "黄仁勋与英伟达 AI 算力动向", "公开报道")
 
     stories = [
         StorySlide(
             badge="01 · 马斯克焦点",
-            title_lines=["马斯克旗下公司", "今日核心动向"],
-            body=f"{m1_t[:88]}",
-            metrics=[("关注主体", "SpaceX / Tesla"), ("主要来源", m1_s[:12])],
-            footer=f"来源：{m1_s} · 每日科技简报",
+            title_lines=["SpaceX 与星链", "今日核心进展"],
+            body=m1_t[:60],
+            metrics=[("核心板块", "SpaceX"), ("主要信源", m1_s[:12])],
+            footer=f"信源：{m1_s}",
             theme="orbital",
             accent_rgb=_STORY_ACCENTS[0],
-            narration_lines=["第一条，关注马斯克最新动态", "旗下航天与电动车板块今日迎来重要进展"],
+            narration_lines=["先看马斯克旗下的航天板块。", "SpaceX 与星链今日迎来最新业务进展。"],
+            section="航天与星链 · SPACEX",
+            location="SPACEX · ORBITAL BRIEF",
+            headline="SpaceX 与星链迎来最新产业进展",
+            highlight_phrase="最新产业进展",
+            stat_num="SpaceX",
+            stat_label="航天发射与卫星网络动态",
+            photo_query="SpaceX Falcon 9 launch",
+            inset_key="musk",
+            photo_caption="SPACEX LAUNCH ARCHIVE",
+            inset_caption="ELON MUSK",
+            accent_hex=_EDITORIAL_ACCENT_HEX[0],
+            subtitle_lines=["先看马斯克旗下的<b>航天板块</b>", "SpaceX 与星链迎来最新产业进展"],
         ),
         StorySlide(
-            badge="02 · 产业与创新",
+            badge="02 · 特斯拉动态",
             title_lines=["特斯拉与 xAI", "前沿布局速览"],
-            body=f"{m2_t[:88]}",
-            metrics=[("核心赛道", "AI / 机器人"), ("主要来源", m2_s[:12])],
-            footer=f"来源：{m2_s} · 每日科技简报",
+            body=m2_t[:60],
+            metrics=[("核心赛道", "Tesla / xAI"), ("主要信源", m2_s[:12])],
+            footer=f"信源：{m2_s}",
             theme="robotics",
             accent_rgb=_STORY_ACCENTS[1],
-            narration_lines=["第二条，特斯拉与AI布局", "自动驾驶与智能算力基础设施持续推进"],
+            narration_lines=["再看特斯拉与人工智能生态。", "自动驾驶与人形机器人仍是资本市场的核心关注点。"],
+            section="自动驾驶 · TESLA",
+            location="TESLA · AUTONOMY",
+            headline="特斯拉自动驾驶与机器人持续推进",
+            highlight_phrase="自动驾驶与机器人",
+            stat_num="Tesla",
+            stat_label="FSD 与人形机器人生态",
+            photo_query="Tesla Model Y",
+            inset_key="spacex_launch",
+            photo_caption="TESLA MODEL Y",
+            inset_caption="MUSK ECOSYSTEM",
+            accent_hex=_EDITORIAL_ACCENT_HEX[1],
+            subtitle_lines=["再看<b>特斯拉</b>与人工智能生态", "自动驾驶与机器人持续推进"],
         ),
         StorySlide(
             badge="03 · 黄仁勋 & 英伟达",
-            title_lines=["英伟达 AI 芯片", "与生态最新消息"],
-            body=f"{j1_t[:88]}",
-            metrics=[("关注主体", "NVIDIA"), ("主要来源", j1_s[:12])],
-            footer=f"来源：{j1_s} · 每日科技简报",
+            title_lines=["英伟达 AI 算力", "与芯片生态动向"],
+            body=j1_t[:60],
+            metrics=[("关注主体", "NVIDIA"), ("主要信源", j1_s[:12])],
+            footer=f"信源：{j1_s}",
             theme="datacenter",
             accent_rgb=_STORY_ACCENTS[2],
-            narration_lines=["第三条，黄仁勋与英伟达动态", "全球AI算力生态与市场动向备受瞩目"],
+            narration_lines=["最后看黄仁勋与英伟达这边。", "全球算力需求与芯片供应链依然牵动市场神经。"],
+            section="算力格局 · NVIDIA",
+            location="SANTA CLARA · NVIDIA",
+            headline="英伟达 AI 芯片与算力生态最新信号",
+            highlight_phrase="AI 芯片与算力生态",
+            stat_num="NVIDIA",
+            stat_label="全球数据中心与芯片风向",
+            photo_query="NVIDIA headquarters Santa Clara",
+            inset_key="jensen",
+            photo_caption="NVIDIA SILICON ARCHITECTURE",
+            inset_caption="JENSEN HUANG · CEO",
+            accent_hex=_EDITORIAL_ACCENT_HEX[2],
+            subtitle_lines=["最后看<b>黄仁勋与英伟达</b>这边", "全球算力需求牵动市场神经"],
         ),
     ]
+
+    cover_narr = [f"{cn_md}，马斯克和黄仁勋再次成为焦点。", "一起拆解今天最关键的三条产业信号。"]
+    outro_narr = ["一边是马斯克的航天与电动车版图，一边是英伟达的算力底座。", "你更关注哪一条主线？评论区聊聊。"]
 
     return VideoStoryboard(
         report_date=report_date,
         date_dot=date_dot,
         total_raw_hint=total,
-        cover_tags=["01 马斯克动态", "02 产业前沿", "03 英伟达算力"],
-        cover_narration=[f"{cn_md}科技简报", "30秒速览马斯克与黄仁勋最新动态"],
+        cover_tags=["SpaceX 进展", "特斯拉 FSD", "英伟达算力"],
+        cover_narration=cover_narr,
         stories=stories,
-        outro_headline="前沿算力 × 科技格局",
-        outro_quote=(
-            "完整原文链接与深度摘要已同步归档至 GitHub 仓库与邮箱。\n\n"
-            "持续追踪马斯克与黄仁勋及其核心企业的一线变化。"
-        ),
-        outro_narration=["以上就是今日核心科技简报", "每天晚间，简报自动送达"],
+        outro_headline="航天、电动车与算力，谁先迎来拐点？",
+        outro_quote="欢迎在评论区留下你的判断。",
+        outro_narration=outro_narr,
         publish_copy=_build_default_publish_copy(report_date, stories),
+        cover_headline="马斯克与黄仁勋：今日核心产业信号",
+        cover_highlight="核心产业信号",
+        cover_stat_num=report_date[:4],
+        cover_stat_label=f"{cn_md}双雄深度速报",
+        cover_stat_desc="SpaceX · Tesla · NVIDIA 重点拆解",
+        cover_subtitle_lines=[f"{cn_md}，<b>马斯克</b>和<b>黄仁勋</b>再成焦点", "一起拆解今日三条关键产业信号"],
+        outro_highlight="迎来拐点",
+        outro_stat_num="A / B",
+        outro_stat_label="A：算力需求继续领跑  |  B：应用落地提速",
+        outro_subtitle_lines=["一边是航天与电动车，一边是<b>算力底座</b>", "你更关注哪一条主线？评论区聊聊"],
     )
 
 
@@ -399,7 +630,7 @@ def generate_storyboard(
     news_by_category: dict[str, list[NewsItem]],
     config: AppConfig,
 ) -> VideoStoryboard:
-    """Ask the configured AI model for a crisp 5-scene storyboard + publish copy."""
+    """Ask the configured AI model for a Warm Print Editorial storyboard + publish copy."""
     total_items = sum(len(v) for v in news_by_category.values())
     provider, model = resolve_ai_provider(config)
 
@@ -415,7 +646,7 @@ def generate_storyboard(
                 primary_model=model,
                 allow_fallback=not bool(config.ai_model),
             )
-            logger.info("Generated video storyboard + publish copy via Gemini (%s).", used)
+            logger.info("Generated editorial storyboard + publish copy via Gemini (%s).", used)
         else:
             raw = call_openai(
                 prompt,
@@ -423,7 +654,7 @@ def generate_storyboard(
                 config.openai_base_url,
                 model,
             )
-            logger.info("Generated video storyboard + publish copy via OpenAI (%s).", model)
+            logger.info("Generated editorial storyboard + publish copy via OpenAI (%s).", model)
         parsed = _extract_json_object(raw)
         return _parse_storyboard_dict(parsed, report_date=report_date, total_items=total_items)
     except Exception as exc:  # noqa: BLE001

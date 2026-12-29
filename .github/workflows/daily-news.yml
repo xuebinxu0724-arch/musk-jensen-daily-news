@@ -73,12 +73,19 @@ jobs:
             echo "skip_all=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Install video, TTS, and Studio SoundFont dependencies
+      - name: Install video, TTS, Playwright Chromium, and Studio SoundFont dependencies
         if: ${{ steps.meta.outputs.skip_all != 'true' && inputs.skip_video != true }}
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fluidsynth fluid-soundfont-gm fonts-noto-cjk
-          python -m pip install --quiet pillow edge-tts
+          sudo apt-get install -y -qq ffmpeg fluidsynth fluid-soundfont-gm fonts-noto-cjk fonts-noto-cjk-extra
+          python -m pip install --quiet pillow edge-tts numpy playwright
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1; then
+            python -m playwright install --with-deps chromium
+            CHROME_BIN="$(find ~/.cache/ms-playwright -type f -name chrome -path '*chrome-linux*' | head -1)"
+            if [ -n "$CHROME_BIN" ]; then
+              sudo ln -sf "$CHROME_BIN" /usr/local/bin/chromium
+            fi
+          fi
 
       - name: Fetch news, summarize, render vertical video & cover, publish YouTube Shorts
         id: run_pipeline
@@ -90,6 +97,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_BASE_URL: ${{ secrets.OPENAI_BASE_URL }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           GDRIVE_FOLDER_ID: ${{ secrets.GDRIVE_FOLDER_ID || '1osQpcPspkFrq5thRl4wqHXsoDh6K9slU' }}
           GDRIVE_WEBHOOK_URL: ${{ secrets.GDRIVE_WEBHOOK_URL }}
           GDRIVE_WEBHOOK_SECRET: ${{ secrets.GDRIVE_WEBHOOK_SECRET }}
@@ -103,6 +111,7 @@ jobs:
           YOUTUBE_PRIVACY_STATUS: ${{ secrets.YOUTUBE_PRIVACY_STATUS }}
           TTS_VOICE: ${{ secrets.TTS_VOICE }}
           TTS_RATE: ${{ secrets.TTS_RATE }}
+          BURN_SUBTITLES: ${{ secrets.BURN_SUBTITLES }}
           REPORT_DATE: ${{ steps.meta.outputs.report_date }}
           VIDEO_FILE: ${{ steps.meta.outputs.video_file }}
           VIDEO_URL: ${{ steps.meta.outputs.video_url }}
