@@ -137,10 +137,16 @@ def call_gemini(
     use_search_grounding: bool = False,
     expect_json: bool = False,
 ) -> str:
-    models = ["gemini-flash-lite-latest", "gemini-flash-latest"]
-    discovered = list_available_gemini_flash_models(api_key, exclude=set(models))
-    models.extend(discovered[:3])
+    base_models = [
+        "gemini-flash-lite-latest",
+        "gemini-flash-latest",
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
+    ]
+    discovered = list_available_gemini_flash_models(api_key, exclude=set(base_models))
+    models = base_models + discovered[:2]
     last_err: Exception | None = None
+    grounding_allowed = use_search_grounding and not expect_json
 
     for model in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={urllib.parse.quote(api_key)}"
@@ -150,12 +156,14 @@ def call_gemini(
         }
         if expect_json:
             payload["generationConfig"]["responseMimeType"] = "application/json"
-        if use_search_grounding and not expect_json:
+        if grounding_allowed:
             payload["tools"] = [{"google_search": {}}]
 
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         account_blocked = False
-        for attempt in range(4):
+        transient_retries = 0
+        max_transient_retries = 3
+        while True:
             req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
             try:
                 with urllib.request.urlopen(req, timeout=90) as resp:
@@ -167,15 +175,17 @@ def call_gemini(
                     grounding_used = "tools" in payload
                     print(f"Gemini succeeded with model={model} (grounding={grounding_used}, json={expect_json})")
                     return text
+                break
             except urllib.error.HTTPError as exc:
                 err_txt = exc.read().decode("utf-8", errors="replace")[:400]
                 has_tools = "tools" in payload
                 last_err = RuntimeError(f"{model} (grounding={has_tools}) HTTP {exc.code}: {err_txt}")
                 print(f"Warning: {last_err}", file=sys.stderr)
                 # Free-tier AI Studio keys return HTTP 429 (or 400/403) when google_search grounding has 0 quota.
-                # Strip tools immediately and retry the exact same model without grounding before giving up.
+                # Disable grounding for this & remaining models without consuming transient 503 retries.
                 if has_tools and exc.code in {400, 403, 429}:
                     print(f"Retrying {model} without google_search grounding...", file=sys.stderr)
+                    grounding_allowed = False
                     payload.pop("tools", None)
                     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                     continue
@@ -187,14 +197,17 @@ def call_gemini(
                 if exc.code in {401, 402} or (exc.code == 403 and not has_tools):
                     account_blocked = True
                     break
-                if exc.code in {429, 500, 502, 503, 504} and attempt < 2:
-                    time.sleep(2.5 * (2**attempt))
+                if exc.code in {429, 500, 502, 503, 504} and transient_retries < max_transient_retries:
+                    delay = 3.0 * (2**transient_retries)
+                    transient_retries += 1
+                    time.sleep(delay)
                     continue
                 break
             except Exception as exc:
                 last_err = exc
-                if attempt < 2:
-                    time.sleep(2.0)
+                if transient_retries < max_transient_retries:
+                    transient_retries += 1
+                    time.sleep(2.5)
                     continue
                 break
         if account_blocked:
@@ -370,6 +383,66 @@ def _cn_month_day(report_date: str) -> str:
     return f"{int(m.group(2))}月{int(m.group(3))}日"
 
 
+def _smart_trim_cn(
+    raw: str,
+    max_len: int,
+    *,
+    min_len: int = 6,
+    fallback: str = "",
+) -> str:
+    """Trim Chinese editorial text cleanly at clause boundaries; never slice inside parentheses or mid-word."""
+    text = re.sub(r"\s+", " ", str(raw or "")).strip()
+    text = re.sub(r"\s*#Shorts\b", "", text, flags=re.IGNORECASE).strip()
+    dangling = " ：:，,、；;—-·（(《“【|"
+    text = text.rstrip(dangling)
+    if not text:
+        return fallback[:max_len] if fallback else ""
+    if len(text) <= max_len:
+        return text
+
+    no_paren = re.sub(r"[（(][^）)]*[）)]\s*$", "", text).rstrip(dangling)
+    if min_len <= len(no_paren) <= max_len:
+        return no_paren
+
+    parts = re.split(r"([：:，,！？!?；;｜|—。])", text)
+    clauses: list[str] = []
+    buf = ""
+    for tok in parts:
+        if not tok:
+            continue
+        if len(tok) == 1 and tok in "：:，,！？!?；;｜|—。":
+            buf += tok
+            clauses.append(buf)
+            buf = ""
+        else:
+            buf += tok
+    if buf:
+        clauses.append(buf)
+
+    acc = ""
+    for cl in clauses:
+        cand = (acc + cl).strip()
+        cand_clean = cand.rstrip(dangling)
+        if len(cand_clean) <= max_len:
+            acc = cand
+        else:
+            break
+    acc_clean = acc.rstrip(dangling)
+    if len(acc_clean) >= min_len:
+        return acc_clean
+
+    before_paren = re.split(r"[（(]", text)[0].rstrip(dangling)
+    if min_len <= len(before_paren) <= max_len:
+        return before_paren
+
+    if fallback:
+        fb = fallback.strip().rstrip(dangling)
+        if len(fb) <= max_len:
+            return fb
+
+    return text[:max_len].rstrip(dangling)
+
+
 def build_rss_fallback_storyboard(report_date: str, rss_items: list[dict]) -> tuple[dict, dict]:
     date_dot = report_date.replace("-", ".")
     cn_md = _cn_month_day(report_date)
@@ -513,10 +586,44 @@ def build_rss_fallback_storyboard(report_date: str, rss_items: list[dict]) -> tu
         desc_lines.append(f"{idx}. {_clean_rss_title(it['title'], it['source'])} ({it['source']})")
     desc_lines.append("")
     desc_lines.append("#AI新闻 #硅谷AI #大模型 #人工智能 #科技早报 #Shorts")
+
+    clean_cn_titles = [
+        _clean_rss_title(it["title"], it["source"])
+        for it in picked[:3]
+        if re.search(r"[\u4e00-\u9fff]", it.get("title", ""))
+    ]
+    if clean_cn_titles:
+        fb_wechat_title = _smart_trim_cn(
+            clean_cn_titles[0],
+            16,
+            min_len=6,
+            fallback=f"{cn_md}硅谷AI前沿速报",
+        )
+        fb_bullets: list[str] = []
+        total_chars = 0
+        for ct in clean_cn_titles:
+            short_ct = _smart_trim_cn(ct, 42, min_len=8)
+            if fb_bullets and total_chars + len(short_ct) + 1 > 118:
+                break
+            fb_bullets.append(short_ct)
+            total_chars += len(short_ct) + 1
+        fb_wechat_desc = (
+            f"{cn_md}硅谷AI前沿看点：{'；'.join(fb_bullets)}。"
+            " #硅谷AI #人工智能 #大模型 #AI前沿 #科技早报"
+        )
+    else:
+        fb_wechat_title = f"{cn_md}硅谷AI前沿速报"
+        fb_wechat_desc = (
+            f"{cn_md}硅谷AI前沿看点：聚焦 OpenAI、Google DeepMind、Anthropic 与算力供应链最新一线进展。"
+            " #硅谷AI #人工智能 #大模型 #AI前沿 #科技早报"
+        )
+
     yt_meta = {
-        "title": f"硅谷 AI 前沿每日情报（{report_date}）#Shorts",
+        "title": f"{fb_wechat_title} | 硅谷AI前沿每日情报 {report_date} #Shorts",
         "description": "\n".join(desc_lines),
         "tags": ["AI新闻", "硅谷AI", "大模型", "人工智能", "科技早报", "Shorts"],
+        "wechat_title": fb_wechat_title,
+        "wechat_description": fb_wechat_desc,
     }
     return storyboard, yt_meta
 
@@ -669,8 +776,8 @@ def build_storyboard_prompt(report_date: str, briefing_md: str) -> str:
     "tags": ["AI新闻", "硅谷AI", "大模型", "人工智能", "科技早报", "Shorts"]
   }},
   "wechat_meta": {{
-    "title": "吸睛短标题(10-16字，适合做微信视频号短标题与封面大字，不要带#Shorts)",
-    "description": "适合微信视频号的发布文案(60-110字，精炼概括今日硅谷AI核心反差/看点，结尾附5个中文热门话题标签如 #硅谷AI #人工智能 #大模型 #AI前沿 #科技早报，不要带#Shorts)"
+    "title": "吸睛完整短标题(严格8-16字，绝不超16字，不要带日期括号和#Shorts，适合做微信视频号短标题)",
+    "description": "适合微信视频号的发布文案(60-110字完整句，准确涵盖视频内全部scenes重点，不要带原始分类前缀或来源括号，结尾附5个中文热门话题标签如 #硅谷AI #人工智能 #大模型 #AI前沿 #科技早报，不要带#Shorts)"
   }}
 }}
 
@@ -686,23 +793,26 @@ def build_wechat_copy(
     wechat_meta: dict | None = None,
 ) -> tuple[str, str]:
     """Return (wechat_title, wechat_description) tailored for WeChat Channels."""
+    cn_md = _cn_month_day(report_date)
+    fallback_title = f"{cn_md}硅谷AI前沿速报"
     raw_title = ""
     raw_desc = ""
     if isinstance(wechat_meta, dict):
         raw_title = str(wechat_meta.get("title") or "").strip()
         raw_desc = str(wechat_meta.get("description") or "").strip()
 
+    if not raw_title and isinstance(yt_meta, dict):
+        raw_title = str(yt_meta.get("wechat_title") or "").strip()
+    if not raw_desc and isinstance(yt_meta, dict):
+        raw_desc = str(yt_meta.get("wechat_description") or "").strip()
+
     if not raw_title:
         yt_title = str(yt_meta.get("title") or "").strip()
-        yt_title = re.sub(r"\s*#Shorts\b", "", yt_title, flags=re.IGNORECASE).strip()
-        raw_title = yt_title
-    raw_title = re.sub(r"\s*#Shorts\b", "", raw_title, flags=re.IGNORECASE).strip()
-    if len(raw_title) > 16:
-        # Prefer first clause before punctuation if still meaningful, else trim to 16 chars
-        first_clause = re.split(r"[！？!?，,。|｜]", raw_title)[0].strip()
-        raw_title = first_clause[:16] if len(first_clause) >= 6 else raw_title[:16]
+        raw_title = re.sub(r"\s*#Shorts\b", "", yt_title, flags=re.IGNORECASE).strip()
+
+    raw_title = _smart_trim_cn(raw_title, 16, min_len=6, fallback=fallback_title)
     if not raw_title:
-        raw_title = f"硅谷AI前沿每日情报{report_date[5:].replace('-', '')}"
+        raw_title = fallback_title
 
     if not raw_desc:
         bullets: list[str] = []
@@ -715,14 +825,25 @@ def build_wechat_copy(
             if in_highlights and s.startswith("- "):
                 cleaned = re.sub(r"\*\*([^*]+)\*\*", r"\1", s[2:].strip())
                 cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
-                bullets.append(cleaned)
+                # Strip raw RSS category prefixes like "OpenAI / Anthropic：" and trailing "（来源：xxx）"
+                cleaned = re.sub(r"^[A-Za-z0-9\s/·&-]{3,36}[：:]\s*", "", cleaned)
+                cleaned = re.sub(r"[（(]来源[：:][^）)]*[）)]\s*$", "", cleaned).strip()
+                cleaned = cleaned.rstrip("。；;")
+                if cleaned:
+                    bullets.append(cleaned)
                 if len(bullets) >= 3:
                     break
         if bullets:
-            summary = "；".join(b.rstrip("。；;") for b in bullets)
-            if len(summary) > 130:
-                summary = summary[:127].rstrip("，、；;") + "…"
-            raw_desc = f"{report_date[5:].replace('-', '月')}日硅谷AI前沿看点：{summary}。#硅谷AI #人工智能 #大模型 #AI前沿 #科技早报"
+            picked_bullets: list[str] = []
+            used_len = 0
+            for b in bullets:
+                b_clean = _smart_trim_cn(b, 48, min_len=8)
+                if picked_bullets and used_len + len(b_clean) + 1 > 124:
+                    break
+                picked_bullets.append(b_clean)
+                used_len += len(b_clean) + 1
+            summary = "；".join(picked_bullets)
+            raw_desc = f"{cn_md}硅谷AI前沿看点：{summary}。#硅谷AI #人工智能 #大模型 #AI前沿 #科技早报"
         else:
             yt_desc = re.sub(r"\s*#Shorts\b", "", str(yt_meta.get("description") or ""), flags=re.IGNORECASE).strip()
             raw_desc = yt_desc[:220] or f"【硅谷 AI 前沿每日情报 | {report_date}】今日硅谷大模型与 AI 产业核心动态速览。#硅谷AI #人工智能 #大模型 #AI前沿 #科技早报"

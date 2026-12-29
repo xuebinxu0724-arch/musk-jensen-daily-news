@@ -140,16 +140,22 @@ def _build_storyboard_prompt(report_date: str, summary_md: str) -> str:
 核心去“AI味”风格要求：
 - 像真实财经专栏记者娓娓道来，**严禁使用**“AI主播”“30秒速览”“第一条，关注……”“每天晚间，简报自动送达”“Powered by AI”等机械模板腔。
 - 严格基于简报事实，不得编造数字、机构或引语。
-- 标题控制在 14–18 字以内，避免单字换行；每条字幕控制在 14–22 字以内，可在 1 个核心词外加 `<b>...</b>` 高亮。
-- 口播台词（narration_lines）与字幕（subtitle_lines）一一对应、数量相同；口播中的阿拉伯数字请写成自然中文读法（如“十五点二”“五百一十二”），字幕中保留简洁阿拉伯数字（如“15.2”“512”）。
+- **字数硬红线（超长会被截断，必须严格遵守且每项都是完整句）**：
+  - `cover_headline`：**12–16 字**完整短标题（严禁超 16 字，避免单字换行）。
+  - `cover_stat_desc`：**14–26 字**完整一句话（严禁超 28 字）。
+  - 每幕 `headline`：**12–16 字**完整短标题；`body`：**18–30 字**完整一句话。
+  - `publish.wechat_title`：**8–16 字完整短句**（微信视频号硬性上限 16 字，绝不能超过 16 字，不要用“：”拼接后半句）。
+  - `publish.wechat_cover_subtitle`：**10–18 字完整短句**（绝不能超过 20 字）。
+  - `publish.wechat_description`：**60–110 字**，必须与本视频 `stories` 实际讲到的核心事件一一对应（严禁漏掉封面重点或与视频脱节），结尾附 5 个热门话题标签。
+- **数字格式区分**：**仅 `narration_lines` 口播台词**把数字写成中文读法（如“十五点二”“九十三万”）；其余所有画面文字（`headline`、`body`、`stat_desc`、`subtitle_lines`、`wechat_title`、`wechat_description`）必须使用简洁阿拉伯数字（如“15.2”“93万”“370万”）。
 
 JSON 结构如下：
 {{
-  "cover_headline": "开篇双雄封面大标题(12-17字，点出今日两大焦点反差)",
-  "cover_highlight": "cover_headline中需要荧光笔高亮的4-8字短语",
-  "cover_stat_num": "封面大数字或关键词(2-6字符，如 2027 / 15.2 / 双线)",
+  "cover_headline": "开篇双雄封面大标题(严格12-16字完整句，点出今日两大焦点反差)",
+  "cover_highlight": "cover_headline中需要荧光笔高亮的4-7字短语",
+  "cover_stat_num": "封面大数字或关键词(2-6字符，如 370万 / 93万 / 双线)",
   "cover_stat_label": "封面数字短标签(8-14字)",
-  "cover_stat_desc": "封面一句话副标(14-24字)",
+  "cover_stat_desc": "封面一句话副标(严格14-26字完整句，用阿拉伯数字)",
   "cover_tags": ["今日焦点1(<=8字)", "今日焦点2(<=8字)", "今日焦点3(<=8字)"],
   "cover_narration": [
     "{cn_md}，马斯克和黄仁勋，再次站上风暴眼。",
@@ -164,12 +170,12 @@ JSON 结构如下：
       "section": "栏目名 · ENGLISH TAG（如 航天与算力 · SPACEX × NVIDIA）",
       "location": "机构或地点大写英文（如 WALL STREET · WEDBUSH）",
       "badge": "01 · 四个字主题",
-      "headline": "报纸卡片标题(13-18字，紧凑有力)",
-      "highlight_phrase": "headline中用荧光笔高亮的4-8字短语",
-      "title_lines": ["第一行(6-9字)", "第二行(6-9字)"],
-      "stat_num": "卡片大数字(2-6字符，如 44家 / v15.2 / +512)",
+      "headline": "报纸卡片标题(严格12-16字完整句，用阿拉伯数字)",
+      "highlight_phrase": "headline中用荧光笔高亮的4-7字短语",
+      "title_lines": ["第一行(6-8字)", "第二行(6-8字)"],
+      "stat_num": "卡片大数字(2-6字符，如 370万 / $112 / 93万)",
       "stat_label": "大数字主说明(8-14字)",
-      "body": "一句精炼事实补充(18-32字，直接放在大数字下方作副说明)",
+      "body": "一句精炼事实补充(严格18-30字完整句，用阿拉伯数字)",
       "metrics": [["标签1(4字)", "关键词1(<=10字)"], ["标签2(4字)", "关键词2(<=10字)"]],
       "footer": "信源：媒体1 / 媒体2",
       "theme": "orbital",
@@ -178,18 +184,18 @@ JSON 结构如下：
       "inset_key": "jensen_stage",
       "inset_caption": "JENSEN HUANG · NVIDIA",
       "narration_lines": [
-        "自然口语切入句(10-20字)",
-        "核心事实展开句(16-30字)",
-        "延展背景或影响句(14-26字)"
+        "自然口语切入句(10-20字，数字用中文读法)",
+        "核心事实展开句(16-30字，数字用中文读法)",
+        "延展背景或影响句(14-26字，数字用中文读法)"
       ],
       "subtitle_lines": [
-        "对应第1句精炼字幕(<=20字)",
-        "对应第2句字幕，含<b>关键词</b>(<=22字)",
-        "对应第3句字幕，含<b>关键词</b>(<=22字)"
+        "对应第1句精炼字幕(<=20字，用阿拉伯数字)",
+        "对应第2句字幕，含<b>关键词</b>(<=22字，用阿拉伯数字)",
+        "对应第3句字幕，含<b>关键词</b>(<=22字，用阿拉伯数字)"
       ]
     }}
   ],
-  "outro_headline": "收尾观察问句(12-18字，引发思考)",
+  "outro_headline": "收尾观察问句(严格12-16字完整句，引发思考)",
   "outro_highlight": "outro_headline中高亮的4-7字短语",
   "outro_stat_num": "A / B",
   "outro_stat_label": "A：观点一(<=9字)  |  B：观点二(<=9字)",
@@ -203,12 +209,12 @@ JSON 结构如下：
     "对应第2句互动问句字幕(<=22字)"
   ],
   "publish": {{
-    "wechat_title": "吸睛短标题(10-16字，适合做视频号封面大字)",
-    "wechat_cover_subtitle": "封面副标题(10-18字，点明马斯克与黄仁勋今日看点)",
-    "wechat_description": "适合微信视频号的发布文案(50-90字，结尾附5个热门话题标签如 #马斯克 #黄仁勋 #英伟达 #SpaceX #AI前沿)",
+    "wechat_title": "吸睛完整短标题(严格8-16字，绝不超16字，直接做视频号短标题与封面大字)",
+    "wechat_cover_subtitle": "完整封面副标题(严格10-18字，与stories核心一致)",
+    "wechat_description": "微信视频号发布文案(60-110字完整句，准确涵盖视频内全部stories重点，用阿拉伯数字，结尾附5个话题标签如 #马斯克 #黄仁勋 #英伟达 #特斯拉 #SpaceX)",
     "youtube_title": "YouTube Shorts 吸睛标题(30-75字，中英关键词结合，结尾必须包含 #Shorts)",
-    "youtube_description": "YouTube Shorts 简介(3条要点总结 + #Shorts #ElonMusk #JensenHuang #NVIDIA #SpaceX #AI)",
-    "youtube_tags": ["马斯克", "黄仁勋", "英伟达", "特斯拉", "SpaceX", "Elon Musk", "Jensen Huang", "NVIDIA", "AI", "Shorts"]
+    "youtube_description": "YouTube Shorts 简介(对应视频全部stories的3-4条要点总结 + #Shorts #ElonMusk #JensenHuang #NVIDIA #SpaceX #AI)",
+    "youtube_tags": ["马斯克", "黄仁勋", "英伟达", "特斯拉", "SpaceX", "Elon Musk", "Jensen Huang", "NVIDIA", "Tesla", "AI", "Shorts"]
   }}
 }}
 
@@ -216,7 +222,7 @@ JSON 结构如下：
 1. stories 包含 **3 到 4 条**核心新闻（必须同时覆盖马斯克旗下与黄仁勋/英伟达的当日重点）。
 2. theme 只能从 "orbital"（SpaceX/星链/航天）、"robotics"（特斯拉/FSD/机器人/xAI）、"datacenter"（英伟达/芯片/合规/算力）中选择。
 3. inset_key 只能从 "musk"、"jensen"、"jensen_stage"、"nvidia_hq"、"spacex_launch"、"tesla_modely" 中选择，尽量各幕不重复。
-4. publish.youtube_title 必须以 `#Shorts` 结尾且不超过 95 字符。
+4. publish.youtube_title 必须以 `#Shorts` 结尾且不超过 95 字符；publish.wechat_title 绝对不能超过 16 字。
 
 以下是今日简报正文：
 {summary_md[:4800]}
@@ -285,6 +291,69 @@ def _cn_month_day(report_date: str) -> str:
     return f"{int(m.group(2))}月{int(m.group(3))}日"
 
 
+def _smart_trim_cn(
+    raw: str,
+    max_len: int,
+    *,
+    min_len: int = 6,
+    fallback: str = "",
+) -> str:
+    """Trim Chinese editorial text cleanly at clause boundaries; never leave dangling punctuation or half-words."""
+    text = re.sub(r"\s+", " ", str(raw or "")).strip()
+    text = re.sub(r"\s*#Shorts\b", "", text, flags=re.IGNORECASE).strip()
+    dangling = " ：:，,、；;—-·（(《“【|"
+    text = text.rstrip(dangling)
+    if not text:
+        return fallback[:max_len] if fallback else ""
+    if len(text) <= max_len:
+        return text
+
+    # First strip trailing parenthetical suffixes like "（2026-12-29）" if that makes it fit cleanly
+    no_paren = re.sub(r"[（(][^）)]*[）)]\s*$", "", text).rstrip(dangling)
+    if min_len <= len(no_paren) <= max_len:
+        return no_paren
+
+    # Split into clauses preserving internal punctuation so we can pick the longest complete prefix <= max_len
+    parts = re.split(r"([：:，,！？!?；;｜|—。])", text)
+    clauses: list[str] = []
+    buf = ""
+    for tok in parts:
+        if not tok:
+            continue
+        if len(tok) == 1 and tok in "：:，,！？!?；;｜|—。":
+            buf += tok
+            clauses.append(buf)
+            buf = ""
+        else:
+            buf += tok
+    if buf:
+        clauses.append(buf)
+
+    acc = ""
+    for cl in clauses:
+        cand = (acc + cl).strip()
+        cand_clean = cand.rstrip(dangling)
+        if len(cand_clean) <= max_len:
+            acc = cand
+        else:
+            break
+    acc_clean = acc.rstrip(dangling)
+    if len(acc_clean) >= min_len:
+        return acc_clean
+
+    # Check if splitting before opening bracket yields a clean phrase
+    before_paren = re.split(r"[（(]", text)[0].rstrip(dangling)
+    if min_len <= len(before_paren) <= max_len:
+        return before_paren
+
+    if fallback:
+        fb = fallback.strip().rstrip(dangling)
+        if len(fb) <= max_len:
+            return fb
+
+    return text[:max_len].rstrip(dangling)
+
+
 def _build_default_publish_copy(
     report_date: str,
     stories: list[StorySlide],
@@ -294,7 +363,7 @@ def _build_default_publish_copy(
     h2 = (stories[1].headline or "".join(stories[1].title_lines)) if len(stories) > 1 else "SpaceX 与 Tesla 进展"
     h3 = (stories[2].headline or "".join(stories[2].title_lines)) if len(stories) > 2 else "英伟达 AI 算力动态"
 
-    wechat_title = h1[:16]
+    wechat_title = _smart_trim_cn(h1, 16, min_len=6, fallback=f"{cn_md}马斯克黄仁勋速报")
     wechat_cover_subtitle = f"{cn_md} · 马斯克 & 黄仁勋速报"
     wechat_description = (
         f"【{cn_md}双雄速报】马斯克与黄仁勋今日核心动态：\n"
@@ -330,8 +399,18 @@ def _parse_publish_copy(
     if not isinstance(pub_raw, dict):
         return default
 
-    wechat_title = str(pub_raw.get("wechat_title") or default.wechat_title).strip()[:18]
-    wechat_sub = str(pub_raw.get("wechat_cover_subtitle") or default.wechat_cover_subtitle).strip()[:22]
+    wechat_title = _smart_trim_cn(
+        str(pub_raw.get("wechat_title") or default.wechat_title),
+        16,
+        min_len=6,
+        fallback=default.wechat_title,
+    )
+    wechat_sub = _smart_trim_cn(
+        str(pub_raw.get("wechat_cover_subtitle") or default.wechat_cover_subtitle),
+        22,
+        min_len=6,
+        fallback=default.wechat_cover_subtitle,
+    )
     wechat_desc = str(pub_raw.get("wechat_description") or default.wechat_description).strip()[:500]
     if "#" not in wechat_desc:
         wechat_desc += "\n#马斯克 #黄仁勋 #英伟达 #SpaceX #AI前沿"
@@ -386,7 +465,7 @@ def _parse_storyboard_dict(
     stories: list[StorySlide] = []
     for idx, entry in enumerate(stories_raw[:4]):
         title_lines = [str(t).strip()[:14] for t in (entry.get("title_lines") or []) if str(t).strip()]
-        headline = str(entry.get("headline") or "").strip()[:26]
+        headline = _smart_trim_cn(str(entry.get("headline") or ""), 20, min_len=6)
         if not headline:
             headline = "".join(title_lines) if title_lines else "今日科技核心动态"
         if not title_lines:
@@ -398,8 +477,8 @@ def _parse_storyboard_dict(
         if highlight_phrase and highlight_phrase not in headline:
             highlight_phrase = ""
 
-        body = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", str(entry.get("body", ""))).strip()
-        body = re.sub(r"[*_`]", "", body)[:90] or "核心进展详见今日深度文字简报。"
+        body_raw = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", str(entry.get("body", ""))).strip()
+        body = _smart_trim_cn(re.sub(r"[*_`]", "", body_raw), 64, min_len=8) or "核心进展详见今日深度文字简报。"
 
         metrics: list[tuple[str, str]] = []
         for pair in (entry.get("metrics") or [])[:2]:
@@ -457,15 +536,30 @@ def _parse_storyboard_dict(
             )
         )
 
-    cover_headline = str(data.get("cover_headline") or f"马斯克与黄仁勋：{stories[0].headline[:10]}").strip()[:24]
+    cover_headline = _smart_trim_cn(
+        str(data.get("cover_headline") or ""),
+        18,
+        min_len=6,
+        fallback=f"马斯克与黄仁勋：{stories[0].headline[:8]}",
+    )
     cover_highlight = str(data.get("cover_highlight") or "").strip()[:12]
     if cover_highlight and cover_highlight not in cover_headline:
         cover_highlight = ""
     cover_stat_num = str(data.get("cover_stat_num") or report_date[:4]).strip()[:8]
-    cover_stat_label = str(data.get("cover_stat_label") or f"{cn_md}双雄焦点速览").strip()[:22]
-    cover_stat_desc = str(data.get("cover_stat_desc") or " · ".join(cover_tags[:2])).strip()[:36]
+    cover_stat_label = _smart_trim_cn(str(data.get("cover_stat_label") or ""), 20, min_len=4, fallback=f"{cn_md}双雄焦点速览")
+    cover_stat_desc = _smart_trim_cn(
+        str(data.get("cover_stat_desc") or ""),
+        32,
+        min_len=8,
+        fallback=" · ".join(cover_tags[:2]),
+    )
 
-    outro_headline = str(data.get("outro_headline") or "算力扩张与产业变局，你怎么看？").strip()[:24]
+    outro_headline = _smart_trim_cn(
+        str(data.get("outro_headline") or ""),
+        20,
+        min_len=6,
+        fallback="算力扩张与产业变局，你怎么看？",
+    )
     outro_highlight = str(data.get("outro_highlight") or "").strip()[:12]
     if outro_highlight and outro_highlight not in outro_headline:
         outro_highlight = ""

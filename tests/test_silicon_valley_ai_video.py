@@ -154,6 +154,68 @@ class SiliconValleyAIVersionATests(unittest.TestCase):
                 self.assertEqual(mock_up.call_count, 3)
                 self.assertEqual([item["name"] for item in uploaded], ["bgm.m4a", "manifest.json", "timeline.json"])
 
+    def test_smart_trim_never_slices_mid_phrase_or_parenthesis(self) -> None:
+        from src.storyboard import _parse_publish_copy, _smart_trim_cn, StorySlide
+
+        # Regression: "马斯克辟谣传闻，黄仁勋转移股份：双雄年终审视" must NOT become "马斯克辟谣传闻，黄仁勋转移股份：双雄"
+        t_trimmed = _smart_trim_cn("马斯克辟谣传闻，黄仁勋转移股份：双雄年终审视", 16)
+        self.assertLessEqual(len(t_trimmed), 16)
+        self.assertEqual(t_trimmed, "马斯克辟谣传闻，黄仁勋转移股份")
+        self.assertFalse(t_trimmed.endswith("："))
+
+        # Regression: "特斯拉门把手调查扩至370万辆，英伟达生态面临新考验" must NOT become "...生态面"
+        sub_trimmed = _smart_trim_cn("特斯拉门把手调查扩至370万辆，英伟达生态面临新考验", 22)
+        self.assertLessEqual(len(sub_trimmed), 22)
+        self.assertEqual(sub_trimmed, "特斯拉门把手调查扩至370万辆")
+
+        dummy_story = StorySlide(
+            badge="01",
+            title_lines=["马斯克否认传闻"],
+            body="内容",
+            metrics=[],
+            footer="信源",
+            theme="orbital",
+            accent_rgb=(200, 40, 30),
+            narration_lines=["口播"],
+            headline="马斯克否认采购特权传闻",
+        )
+        pub = _parse_publish_copy(
+            {
+                "wechat_title": "马斯克辟谣传闻，黄仁勋转移股份：双雄年终审视",
+                "wechat_cover_subtitle": "特斯拉门把手调查扩至370万辆，英伟达生态面临新考验",
+                "wechat_description": "完整文案内容。#马斯克 #黄仁勋",
+                "youtube_title": "测试标题 #Shorts",
+                "youtube_description": "简介 #Shorts",
+            },
+            "2026-12-29",
+            [dummy_story],
+        )
+        self.assertLessEqual(len(pub.wechat_title), 16)
+        self.assertNotIn("：双雄", pub.wechat_title)
+        self.assertNotIn("生态面", pub.wechat_cover_subtitle)
+
+    def test_sv_ai_wechat_copy_never_slices_year_or_emits_raw_rss_prefixes(self) -> None:
+        # Regression: "硅谷 AI 前沿每日情报（2026-12-29）#Shorts" must NEVER become "硅谷 AI 前沿每日情报（202"
+        briefing = (
+            "# 硅谷 AI 前沿每日情报 | 2026-12-29\n\n"
+            "## 📌 今日核心速览 (30秒快读)\n"
+            "- **OpenAI / Anthropic**：AI巨头被曝压缩安全测试 前员工指OpenAI放宽标准（来源：东方财富）\n"
+            "- **OpenAI / Anthropic**：建议连夜卸载 Claude，这才叫 AI 安全（来源：爱范儿）\n"
+            "- **OpenAI / Anthropic**：GPT-6.3 Astra发布，智能眼镜迎来新看点（来源：VR陀螺）\n"
+        )
+        title, desc = sv_pipeline.build_wechat_copy(
+            "2026-12-29",
+            briefing,
+            {"title": "硅谷 AI 前沿每日情报（2026-12-29）#Shorts", "description": "desc"},
+            None,
+        )
+        self.assertLessEqual(len(title), 16)
+        self.assertNotIn("（202", title)
+        self.assertNotIn("OpenAI / Anthropic：", desc)
+        self.assertNotIn("（来源：", desc)
+        self.assertNotIn("OpenAI…", desc)
+        self.assertIn("#硅谷AI", desc)
+
 
 if __name__ == "__main__":
     unittest.main()
